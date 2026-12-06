@@ -71,15 +71,18 @@ _Static_assert(_Alignof(struct process_signal_context) >= 16,
  * group; future CLONE_VM threads can retain the caller's group. */
 struct process_group {
 	uint32_t references;
+	uint64_t pid;
+	char name[OS_PROCESS_NAME_SIZE];
+	struct os_credentials credentials;
+	uint32_t file_creation_mask;
+	struct fd_table descriptors;
+	char current_directory[VFS_PATH_MAX];
 	struct address_space *address_space;
 	struct elf_loaded_image *loaded_image;
 };
 
 struct process {
 	uint64_t id;
-	char name[OS_PROCESS_NAME_SIZE];
-	struct os_credentials credentials;
-	uint32_t file_creation_mask;
 	enum process_state state;
 	bool resume_on_bsp;
 	enum process_slice_stop ap_stop_reason;
@@ -112,9 +115,7 @@ struct process {
 	uint64_t initial_user_stack;
 	uint64_t user_fs_base;
 	_Alignas(16) uint8_t fpu_state[ARCH_FPU_STATE_SIZE];
-	struct fd_table descriptors;
 	struct os_signal_state signals;
-	char current_directory[VFS_PATH_MAX];
 	unsigned int signal_depth;
 	struct process_signal_context signal_stack[PROCESS_SIGNAL_DEPTH_LIMIT];
 };
@@ -507,6 +508,7 @@ process_group_release(struct process_group *group)
 	if (previous != 1)
 		return;
 	__atomic_thread_fence(__ATOMIC_ACQUIRE);
+	fd_table_destroy(&group->descriptors);
 	if (group->loaded_image != NULL) {
 		release_loaded_image(group->loaded_image);
 	} else if (!address_space_destroy_with_pages(group->address_space) ||
@@ -523,7 +525,6 @@ process_group_release(struct process_group *group)
 static void
 release_process(struct process *process)
 {
-	fd_table_destroy(&process->descriptors);
 	process_group_release(process->group);
 	if (!kheap_free(process->kernel_stack) || !kheap_free(process)) {
 		klog("panic: failed to release process resources\n");
@@ -1069,13 +1070,13 @@ process_system_init(void)
 struct fd_table *
 process_current_fd_table(void)
 {
-	return current_process == NULL ? NULL : &current_process->descriptors;
+	return current_process == NULL ? NULL : &current_process->group->descriptors;
 }
 
 uint64_t
 process_current_pid(void)
 {
-	return current_process == NULL ? 1 : current_process->id;
+	return current_process == NULL ? 1 : current_process->group->pid;
 }
 
 uint64_t
@@ -1085,7 +1086,7 @@ process_current_ppid(void)
 	uint64_t parent_pid;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
 	parent_pid = current_process == NULL || current_process->parent == NULL ?
-	    0 : current_process->parent->id;
+	    0 : current_process->parent->group->pid;
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
 	return parent_pid;
@@ -1098,7 +1099,7 @@ process_current_credentials(struct os_credentials *credentials)
 	if (credentials == NULL || current_process == NULL)
 		return false;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	*credentials = current_process->credentials;
+	*credentials = current_process->group->credentials;
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
 	return true;
@@ -1114,7 +1115,7 @@ process_set_uid(uint32_t id)
 	if (id == UINT32_MAX)
 		return -EINVAL;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	allowed = credentials_set_uid(&current_process->credentials, id,
+	allowed = credentials_set_uid(&current_process->group->credentials, id,
 	    false);
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
@@ -1131,7 +1132,7 @@ process_set_gid(uint32_t id)
 	if (id == UINT32_MAX)
 		return -EINVAL;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	allowed = credentials_set_gid(&current_process->credentials, id,
+	allowed = credentials_set_gid(&current_process->group->credentials, id,
 	    false);
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
@@ -1146,7 +1147,7 @@ process_set_res_ids(bool group, uint32_t real, uint32_t effective,
 	bool allowed;
 
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	allowed = credentials_set_res_ids(&current_process->credentials, group,
+	allowed = credentials_set_res_ids(&current_process->group->credentials, group,
 	    real, effective, saved);
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
@@ -1179,8 +1180,8 @@ process_umask(uint32_t replacement)
 	if (current_process == NULL)
 		return 0;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	previous = current_process->file_creation_mask;
-	current_process->file_creation_mask = replacement & 0777U;
+	previous = current_process->group->file_creation_mask;
+	current_process->group->file_creation_mask = replacement & 0777U;
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
 	return previous;
@@ -1194,7 +1195,7 @@ process_get_umask(void)
 	if (current_process == NULL)
 		return 0;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	mask = current_process->file_creation_mask;
+	mask = current_process->group->file_creation_mask;
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
 	return mask;
@@ -1212,8 +1213,8 @@ process_chdir(const char *path)
 		return -EINVAL;
 	if (path[0] == '\0')
 		return -ENOENT;
-	credentials = current_process->credentials;
-	error = vfs_resolve_path_as(current_process->current_directory, path,
+	credentials = current_process->group->credentials;
+	error = vfs_resolve_path_as(current_process->group->current_directory, path,
 	    canonical, sizeof(canonical), credentials.effective_uid,
 	    credentials.effective_gid);
 	if (error != 0)
@@ -1237,8 +1238,8 @@ process_chdir(const char *path)
 		length++;
 	if (length > 1 && canonical[length - 1] == '/')
 		canonical[length - 1] = '\0';
-	for (size_t i = 0; i < sizeof(current_process->current_directory); i++) {
-		current_process->current_directory[i] = canonical[i];
+	for (size_t i = 0; i < sizeof(current_process->group->current_directory); i++) {
+		current_process->group->current_directory[i] = canonical[i];
 		if (canonical[i] == '\0')
 			break;
 	}
@@ -1260,11 +1261,11 @@ process_directory_busy(const char *path)
 		if (process->state != PROCESS_ZOMBIE) {
 			size_t i = 0;
 			while (i < length &&
-			    process->current_directory[i] == path[i])
+			    process->group->current_directory[i] == path[i])
 				i++;
 			if (i == length &&
-			    (process->current_directory[i] == 0 ||
-				process->current_directory[i] == '/'))
+			    (process->group->current_directory[i] == 0 ||
+				process->group->current_directory[i] == '/'))
 				return true;
 		}
 		process = process->next;
@@ -1279,12 +1280,12 @@ process_getcwd(char *buffer, size_t capacity)
 	if (current_process == NULL || buffer == NULL)
 		return -EINVAL;
 	length = 0;
-	while (current_process->current_directory[length] != '\0')
+	while (current_process->group->current_directory[length] != '\0')
 		length++;
 	if (length + 1U > capacity)
 		return -ERANGE;
 	for (size_t i = 0; i <= length; i++)
-		buffer[i] = current_process->current_directory[i];
+		buffer[i] = current_process->group->current_directory[i];
 	return (int)(length + 1U);
 }
 
@@ -1293,9 +1294,9 @@ process_resolve_path(const char *path, char *output, size_t capacity)
 {
 	if (current_process == NULL)
 		return -EINVAL;
-	return vfs_resolve_path_as(current_process->current_directory, path,
-	    output, capacity, current_process->credentials.effective_uid,
-	    current_process->credentials.effective_gid);
+	return vfs_resolve_path_as(current_process->group->current_directory, path,
+	    output, capacity, current_process->group->credentials.effective_uid,
+	    current_process->group->credentials.effective_gid);
 }
 
 int
@@ -1315,11 +1316,12 @@ process_info_snapshot(struct os_process_info *entries, size_t capacity)
 			return -(int)E2BIG;
 		struct os_process_info *entry = &entries[count++];
 		entry->pid = process->id;
-		entry->parent_pid = process->parent == NULL ? 0 : process->parent->id;
+		entry->parent_pid = process->parent == NULL ? 0 :
+		    process->parent->group->pid;
 		entry->state = (uint32_t)process->state;
-		entry->uid = process->credentials.effective_uid;
+		entry->uid = process->group->credentials.effective_uid;
 		for (size_t i = 0; i < sizeof(entry->name); i++)
-			entry->name[i] = process->name[i];
+			entry->name[i] = process->group->name[i];
 		process = process->next;
 	} while (process != process_head);
 	return (int)count;
@@ -1335,10 +1337,10 @@ process_set_name(struct process *process, const char *path)
 		if (*path == '/')
 			name = path + 1;
 	}
-	for (; i + 1 < sizeof(process->name) && name[i] != '\0'; i++)
-		process->name[i] = name[i];
-	for (; i < sizeof(process->name); i++)
-		process->name[i] = '\0';
+	for (; i + 1 < sizeof(process->group->name) && name[i] != '\0'; i++)
+		process->group->name[i] = name[i];
+	for (; i < sizeof(process->group->name); i++)
+		process->group->name[i] = '\0';
 }
 
 static void
@@ -1381,7 +1383,7 @@ process_kill(uint64_t pid, unsigned int signo)
 				if (process->id == pid &&
 				    process->state != PROCESS_ZOMBIE) {
 					const struct os_credentials *target =
-					    &process->credentials;
+					    &process->group->credentials;
 					bool permitted = sender.effective_uid == 0 ||
 					    sender.real_uid == target->real_uid ||
 					    sender.real_uid == target->saved_uid ||
@@ -1724,9 +1726,10 @@ process_run_elf_internal(const void *image, size_t image_size,
 		return UINT64_MAX;
 	}
 	root->id = next_process_id++;
+	root->group->pid = root->id;
 	process_set_name(root, name);
-	root->credentials = (struct os_credentials){0};
-	root->file_creation_mask = 0022U;
+	root->group->credentials = (struct os_credentials){0};
+	root->group->file_creation_mask = 0022U;
 	root->state = PROCESS_RUNNING;
 	root->resume_on_bsp = false;
 	root->exit_status = 0;
@@ -1749,8 +1752,8 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->retry_pending = false;
 	root->retry_in_progress = false;
 	root->parent = NULL;
-	root->current_directory[0] = '/';
-	root->current_directory[1] = '\0';
+	root->group->current_directory[0] = '/';
+	root->group->current_directory[1] = '\0';
 	root->tls = process_tls_from_plan(&root->group->loaded_image->plan);
 	root->saved_frame = NULL;
 	os_signal_state_init(&root->signals);
@@ -1758,7 +1761,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->initial_user_stack = PROCESS_STACK_TOP;
 	root->user_fs_base = 0;
 	arch_fpu_init_process_state(root->fpu_state);
-	fd_table_init_standard(&root->descriptors);
+	fd_table_init_standard(&root->group->descriptors);
 
 	if (!map_process_stack(root->group->loaded_image, startup_stack,
 	    &root->initial_user_stack, 0, NULL, 0, NULL)) {
@@ -1933,10 +1936,11 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 		return frame;
 	}
 	child->id = next_process_id++;
-	for (i = 0; i < sizeof(child->name); i++)
-		child->name[i] = current_process->name[i];
-	child->credentials = current_process->credentials;
-	child->file_creation_mask = current_process->file_creation_mask;
+	child->group->pid = child->id;
+	for (i = 0; i < sizeof(child->group->name); i++)
+		child->group->name[i] = current_process->group->name[i];
+	child->group->credentials = current_process->group->credentials;
+	child->group->file_creation_mask = current_process->group->file_creation_mask;
 	child->state = PROCESS_READY;
 	child->resume_on_bsp = false;
 	child->exit_status = 0;
@@ -1960,8 +1964,8 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->retry_pending = false;
 	child->retry_in_progress = false;
 	child->parent = current_process;
-	for (i = 0; i < sizeof(child->current_directory); i++)
-		child->current_directory[i] = current_process->current_directory[i];
+	for (i = 0; i < sizeof(child->group->current_directory); i++)
+		child->group->current_directory[i] = current_process->group->current_directory[i];
 	child->tls = current_process->tls;
 	child->initial_user_stack = current_process->initial_user_stack;
 	child->user_fs_base = current_process->user_fs_base;
@@ -1969,7 +1973,7 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->signal_depth = current_process->signal_depth;
 	for (i = 0; i < child->signal_depth; i++)
 		child->signal_stack[i] = current_process->signal_stack[i];
-	if (!fd_table_clone(&child->descriptors, &current_process->descriptors)) {
+	if (!fd_table_clone(&child->group->descriptors, &current_process->group->descriptors)) {
 		process_group_release(child->group);
 		(void)kheap_free(child->kernel_stack);
 		(void)kheap_free(child);
@@ -2033,20 +2037,34 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	}
 	new_entry = replacement->entry;
 	old_group = process->group;
+	replacement_group->pid = old_group->pid;
+	replacement_group->credentials = old_group->credentials;
+	replacement_group->file_creation_mask = old_group->file_creation_mask;
+	for (size_t i = 0; i < sizeof(replacement_group->current_directory); i++)
+		replacement_group->current_directory[i] =
+		    old_group->current_directory[i];
+	if (!fd_table_clone(&replacement_group->descriptors,
+	    &old_group->descriptors)) {
+		process_group_release(replacement_group);
+		*error = ENOMEM;
+		return frame;
+	}
+	fd_table_close_on_exec(&replacement_group->descriptors);
 	if (!address_space_activate(&replacement->address_space)) {
 		process_group_release(replacement_group);
 		*error = ENOMEM;
 		return frame;
 	}
-	fd_table_close_on_exec(&process->descriptors);
 	/* Commit effective and saved IDs after image activation succeeds.
 	 * A failed exec must preserve all caller credentials. */
 	if (exec_credentials != NULL)
-		process->credentials = *exec_credentials;
-	process->credentials.saved_uid = process->credentials.effective_uid;
-	process->credentials.saved_gid = process->credentials.effective_gid;
-	process_set_name(process, name);
+		replacement_group->credentials = *exec_credentials;
+	replacement_group->credentials.saved_uid =
+	    replacement_group->credentials.effective_uid;
+	replacement_group->credentials.saved_gid =
+	    replacement_group->credentials.effective_gid;
 	process->group = replacement_group;
+	process_set_name(process, name);
 	process->tls = process_tls_from_plan(&replacement->plan);
 	process->user_fs_base = 0;
 	arch_fpu_init_process_state(process->fpu_state);
@@ -2088,7 +2106,7 @@ process_exec_path_env(struct interrupt_frame *frame, const char *path,
 		*error = (uint64_t)-rc;
 		return frame;
 	}
-	credentials = current_process->credentials;
+	credentials = current_process->group->credentials;
 	rc = vfs_lookup_as(canonical, credentials.effective_uid,
 	    credentials.effective_gid, &executable);
 	if (rc != 0) {
@@ -2443,7 +2461,7 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 	tty_console_framebuffer_owner_exit(process->id);
 	process->exit_status = status & 0xffU;
 	process->state = PROCESS_ZOMBIE;
-	fd_table_destroy(&process->descriptors);
+	fd_table_destroy(&process->group->descriptors);
 	parent = process->parent;
 	if (process_head != NULL) {
 		child = process_head;

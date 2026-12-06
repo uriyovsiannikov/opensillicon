@@ -269,17 +269,19 @@ cross-compilation alone is not sufficient.
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
-- First process-group ownership step is implemented: `struct process_group`
-  now owns the address-space pointer and ELF image, with last-reference
-  teardown. Initial launch creates a group; fork creates a separate group for
-  the cloned address space; exec activates a replacement image before
-  switching groups and releasing the old one. The process-group reference
-  count currently has one holder because user-thread creation is not
-  implemented yet. Credentials, descriptors, signal state and working
-  directory have not been moved into the group, and no pthread behavior is
-  enabled. `make src/build/kernel.elf` and `make musl-system-check` pass after
-  this change; the latter booted the updated kernel and completed its existing
-  shell, fork/exec, filesystem and networking checks in 92.5 seconds.
+- Process-group ownership is being split from scheduler execution contexts.
+  `struct process_group` owns the PID/name, credentials, umask, descriptor
+  table, working directory, address space and ELF image. Initial launch
+  creates a group; fork snapshots credentials/path state and clones descriptors
+  into a separate group and address space; exec keeps the group PID, path,
+  umask and non-`CLOEXEC` descriptors, updates credentials/name and replaces
+  the address space only after the new image activates. Last-reference teardown
+  releases group-owned resources. The current reference count still has one
+  holder because user-thread creation and resource sharing are not implemented;
+  signal state and parent/child relations also remain on the execution context.
+  `make src/build/kernel.elf` and `make musl-system-check` pass after these
+  changes; the latter completed shell, fork/exec, descriptor, filesystem and
+  networking checks in 92.2 seconds. No pthread behavior is enabled.
 - PCRE2 10.49 is now built as an OpenSillicon-targeted static 8-bit library
   with Unicode enabled, JIT/16-bit/32-bit support disabled, and installed into
   an isolated build prefix with its headers and `libpcre2-8.pc`. The pinned
