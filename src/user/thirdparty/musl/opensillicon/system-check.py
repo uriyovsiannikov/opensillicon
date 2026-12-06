@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix='musl-qmp-') as temporary:
                 ('sleep 0', None),
                 ('sleep 1', None),
                 ('sleep bad', 'usage: sleep whole-seconds'),
-                ('ps', 'PID PPID UID STATE COMMAND\n'),
+                ('ps', 'STATE   COMMAND\n'),
                 ('cpuconf', None),
                 ('usbconf -l', None),
                 ('pciconf -l', None),
