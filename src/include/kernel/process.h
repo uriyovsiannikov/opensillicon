@@ -98,4 +98,7 @@ struct interrupt_frame *process_thread_exit(struct interrupt_frame *frame,
 struct interrupt_frame *process_user_exception(
 	struct interrupt_frame *frame);
 
+struct interrupt_frame *process_umtx_wait(struct interrupt_frame *frame);
+int process_umtx_wake(uint64_t address, uint64_t maximum);
+
 #endif

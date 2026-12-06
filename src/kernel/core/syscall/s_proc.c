@@ -139,6 +139,17 @@ syscall_proc_bsp(struct interrupt_frame *frame)
 	uint64_t error = 0;
 
 	switch (number) {
+	case SYSCALL_UMTX_WAIT:
+		return process_umtx_wait(frame);
+	case SYSCALL_UMTX_WAKE: {
+		int result = process_umtx_wake(frame->rdi, frame->rsi);
+		if (result < 0)
+			syscall_error(frame, errno_from_kernel(result));
+		else
+			frame->rax = result;
+		break;
+	}
+
 	case SYSCALL_EXIT:
 		return process_thread_exit(frame, frame->rdi);
 	case SYSCALL_EXIT_GROUP:

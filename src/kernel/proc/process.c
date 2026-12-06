@@ -43,7 +43,8 @@ enum process_block_reason {
 	PROCESS_BLOCK_NONE,
 	PROCESS_BLOCK_WAIT,
 	PROCESS_BLOCK_SLEEP,
-	PROCESS_BLOCK_CHANNEL
+	PROCESS_BLOCK_CHANNEL,
+	PROCESS_BLOCK_UMTX
 };
 
 struct process_tls_metadata {
@@ -2453,6 +2454,96 @@ process_block_on_channel_until(struct interrupt_frame *frame, void *channel,
 	return schedule_from(current_process);
 }
 
+/* BSP syscall ownership serializes comparison/enqueue with explicit wakes.
+ * These waits complete once; unlike readiness waits they never retry the
+ * comparison on wake (the waker need not modify the word). */
+struct interrupt_frame *
+process_umtx_wait(struct interrupt_frame *frame)
+{
+	struct process *process = current_process;
+	uint32_t observed;
+	uint64_t ticks = 0, deadline = 0;
+	uint64_t error = 0;
+	if (!process_table_owned_here() || process == NULL)
+		error = EBUSY;
+	else if ((frame->rdi & 3U) != 0 || frame->rsi > UINT32_MAX)
+		error = EINVAL;
+	else if (!vmm_read_user_u32(process->group->address_space, frame->rdi,
+	    &observed))
+		error = EFAULT;
+	else if (observed != (uint32_t)frame->rsi)
+		error = EAGAIN;
+	if (error == 0 && frame->rdx != 0) {
+		struct os_timespec timeout;
+		if (!vmm_copy_from_user(process->group->address_space, &timeout,
+		    frame->rdx, sizeof(timeout)))
+			error = EFAULT;
+		else if (timeout.tv_sec < 0 || timeout.tv_nsec < 0 ||
+		    timeout.tv_nsec >= 1000000000 ||
+		    (uint64_t)timeout.tv_sec > UINT64_MAX / TIMER_TICK_HZ - 1)
+			error = EINVAL;
+		else {
+			ticks = (uint64_t)timeout.tv_sec * TIMER_TICK_HZ +
+			    ((uint64_t)timeout.tv_nsec + TIMER_TICK_NS - 1) / TIMER_TICK_NS;
+			uint64_t now = timer_ticks();
+			if (ticks == 0)
+				error = ETIMEDOUT;
+			else if (ticks > UINT64_MAX - now)
+				error = EINVAL;
+			else
+				deadline = now + ticks;
+		}
+	}
+	if (error == 0 && process_has_pending_signal(process))
+		error = EINTR;
+	if (error != 0) {
+		frame->rax = error;
+		frame->rflags |= 1U;
+		return frame;
+	}
+	process->waiting_for = frame->rdi;
+	process->wake_tick = deadline;
+	process->blocked_channel = NULL;
+	process->saved_frame = frame;
+	process->block_reason = PROCESS_BLOCK_UMTX;
+	process->local_syscall_pending = false;
+	process->retry_pending = false;
+	process->retry_in_progress = false;
+	frame->rax = 0;
+	frame->rflags &= ~1ULL;
+	process->state = PROCESS_BLOCKED;
+	return schedule_from(process);
+}
+
+int
+process_umtx_wake(uint64_t address, uint64_t maximum)
+{
+	struct process *process;
+	int count = 0;
+	if (!process_table_owned_here() || current_process == NULL)
+		return -EBUSY;
+	if ((address & 3U) != 0 || maximum > INT32_MAX)
+		return -EINVAL;
+	if (address < PROCESS_USER_BASE || address > PROCESS_USER_END - sizeof(uint32_t))
+		return -EFAULT;
+	if (process_head == NULL || maximum == 0)
+		return 0;
+	process = process_head;
+	do {
+		if (process->group == current_process->group &&
+		    process->state == PROCESS_BLOCKED &&
+		    process->block_reason == PROCESS_BLOCK_UMTX &&
+		    process->waiting_for == address) {
+			process->waiting_for = 0;
+			complete_timer_wait(process);
+			if (++count == (int)maximum)
+				break;
+		}
+		process = process->next;
+	} while (process != process_head);
+	return count;
+}
+
 void
 process_wake_channel(void *channel)
 {
@@ -2517,6 +2608,11 @@ process_timer_wakeup(uint64_t ticks)
 				process_wake_retry(process);
 				process = process->next;
 				continue;
+			}
+			if (process->block_reason == PROCESS_BLOCK_UMTX) {
+				process->saved_frame->rax = ETIMEDOUT;
+				process->saved_frame->rflags |= 1U;
+				process->waiting_for = 0;
 			}
 			complete_timer_wait(process);
 		}

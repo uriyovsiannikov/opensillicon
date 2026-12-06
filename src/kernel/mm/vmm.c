@@ -1655,6 +1655,23 @@ user_page_physical(const struct address_space *space, uint64_t virtual_address,
 }
 
 bool
+vmm_read_user_u32(const struct address_space *space, uint64_t address,
+	uint32_t *value)
+{
+	uint64_t physical;
+	if (value == NULL || (address & 3U) != 0 || !initialized ||
+	    !user_access_space_valid(space) || address < USER_BASE ||
+	    address > USER_END - sizeof(*value) ||
+	    !user_page_physical(space, address, &physical, false, false) ||
+	    physical > UINT64_MAX - hhdm_offset - (address & (PAGE_SIZE - 1)))
+		return false;
+	const uint32_t *word = (const void *)(uintptr_t)(hhdm_offset + physical +
+	    (address & (PAGE_SIZE - 1)));
+	*value = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+	return true;
+}
+
+bool
 vmm_copy_from_user(const struct address_space *space, void *destination,
 	uint64_t source, size_t length)
 {

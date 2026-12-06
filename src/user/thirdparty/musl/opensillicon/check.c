@@ -54,6 +54,45 @@ static _Thread_local int tls = 123;
 static int constructed;
 __attribute__((constructor)) static void construct(void) { constructed=42; }
 #define CHECK(condition) do { if (!(condition)) { fprintf(stderr,"MUSL_FAIL line %d: %s errno=%d\n",__LINE__,#condition,errno); return __LINE__%254+1; } } while (0)
+static volatile sig_atomic_t umtx_signal;
+static void umtx_handle_signal(int signo) { (void)signo; umtx_signal=1; }
+static int umtx_check(void)
+{
+ uint32_t word=7;
+ struct timespec zero={0,0}, timeout={0,20000000}, invalid={0,1000000000};
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,8,0,0,0,0)==-EAGAIN);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word+1,7,0,0,0,0)==-EINVAL);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,4,7,0,0,0,0)==-EFAULT);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,7,1,0,0,0)==-EFAULT);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,7,(long)&invalid,0,0,0)==-EINVAL);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,7,(long)&zero,0,0,0)==-ETIMEDOUT);
+ struct timespec before,after;
+ CHECK(clock_gettime(CLOCK_MONOTONIC,&before)==0);
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,7,(long)&timeout,0,0,0)==-ETIMEDOUT);
+ CHECK(clock_gettime(CLOCK_MONOTONIC,&after)==0);
+ CHECK((after.tv_sec-before.tv_sec)*1000000000LL+after.tv_nsec-before.tv_nsec>=10000000);
+ CHECK(__os_raw(SYSCALL_UMTX_WAKE,(long)&word,1,0,0,0,0)==0);
+ CHECK(__os_raw(SYSCALL_UMTX_WAKE,(long)&word,0,0,0,0,0)==0);
+ CHECK(__os_raw(SYSCALL_UMTX_WAKE,(long)&word,UINT32_MAX,0,0,0,0)==-EINVAL);
+ struct sigaction action={0}, previous;
+ action.sa_handler=umtx_handle_signal;
+ CHECK(sigaction(SIGUSR1,&action,&previous)==0);
+ pid_t parent=getpid(), child=fork(); CHECK(child>=0);
+ if(!child) {
+  struct timespec delay={0,50000000}; nanosleep(&delay,NULL);
+  /* A matching virtual address in a fork child is a different wait key. */
+  if(__os_raw(SYSCALL_UMTX_WAKE,(long)&word,1,0,0,0,0)!=0 || kill(parent,SIGUSR1)) _exit(93);
+  _exit(0);
+ }
+ timeout=(struct timespec){2,0};
+ CHECK(__os_raw(SYSCALL_UMTX_WAIT,(long)&word,7,(long)&timeout,0,0,0)==-EINTR);
+ CHECK(umtx_signal==1);
+ int status;
+ CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0);
+ CHECK(sigaction(SIGUSR1,&previous,NULL)==0);
+ CHECK(__os_raw(SYSCALL_UMTX_WAKE,(long)&word,1,0,0,0,0)==0);
+ return 0;
+}
 static int large_iovec_check(void)
 {
  CHECK(IOV_MAX==OS_IOV_MAX && UIO_MAXIOV==OS_IOV_MAX);
@@ -1913,6 +1952,8 @@ int main(int argc, char **argv)
  CHECK(__os_raw(SYSCALL_EXECVE,(long)"/sbin/init",1,0,0,0,0)==-EFAULT);
  struct timespec t;
  if(clock_gettime(CLOCK_MONOTONIC,&t)) return 5;
+ int umtx_result=umtx_check();
+ if(umtx_result) return umtx_result;
  int sleep_result=nanosleep_check();
  if(sleep_result) return sleep_result;
  int info_result=system_info_check();

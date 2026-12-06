@@ -475,3 +475,24 @@ cross-compilation alone is not sufficient.
   unlock through a fork-inherited description. Concurrent pthread contention
   remains untested until thread creation is available. Kernel build and
   `make musl-check` pass (22.2 seconds, MUSL_PASS and init exit status 0).
+- Added native process-private wait-word operations in ABI v27:
+  `UMTX_WAIT(address, expected_u32, relative_timespec_or_null)` and
+  `UMTX_WAKE(address, maximum)` (slots 128/129). Aligned words are keyed by
+  group identity and virtual address; fork therefore creates a separate key.
+  Comparison is an acquire atomic load through the user mapping. BSP syscall
+  ownership serializes compare/enqueue and wake scanning; no spin or polling
+  loop waits for userspace. A new scheduler block reason completes directly
+  on explicit wake, ETIMEDOUT or EINTR, without retrying the comparison.
+  Wake returns the number released, up to INT32_MAX. Wake validates alignment
+  and user address range but need not dereference the word. Wait checks word
+  mismatch before reading the optional timeout. Timed waits round positive
+  intervals up to scheduler ticks. Kernel build and `make musl-check` pass
+  (8.9s, MUSL_PASS and init status 0), including mismatch, bad pointer,
+  alignment, invalid/zero/real timeout, signal interruption and fork-key
+  isolation. Actual same-group wake/count and lost-wake stress require clone
+  and remain unverified. Shared-memory wait keys, requeue and PI are not
+  implemented; musl futex translation is deliberately not enabled yet.
+  Concurrent user unmap/page pinning remains an independent CLONE_VM
+  prerequisite, including for the new atomic user-word reader.
+  `make musl-system-check` also passes (91.6 seconds) after rebuilding native
+  userspace against ABI v27.
