@@ -95,7 +95,7 @@ syscall_select(struct interrupt_frame *frame)
 			requested |= FD_POLL_ERROR;
 		if (requested == 0)
 			continue;
-		object = fd_object_for_descriptor(current_fd_table(), descriptor);
+		object = fd_object_acquire(current_fd_table(), descriptor);
 		if (object == NULL) {
 			process_select_deadline_clear();
 			syscall_error(frame, EBADF);
@@ -120,6 +120,7 @@ syscall_select(struct interrupt_frame *frame)
 			fd_set_add(&ready_except, descriptor);
 			ready_count++;
 		}
+		fd_object_put(object);
 	}
 	if (ready_count != 0) {
 		process_select_deadline_clear();
@@ -211,7 +212,7 @@ syscall_poll(struct interrupt_frame *frame)
  for (size_t i = 0; i < count; i++) {
   fds[i].revents = 0;
   if (fds[i].fd < 0) continue;
-  struct fd_object *object = fd_object_for_descriptor(current_fd_table(), fds[i].fd);
+  struct fd_object *object = fd_object_acquire(current_fd_table(), fds[i].fd);
   if (object == NULL) { fds[i].revents = OS_POLLNVAL; ready_count++; continue; }
   uint32_t requested = FD_POLL_ERROR | FD_POLL_HANGUP;
   if (fds[i].events & (OS_POLLIN | OS_POLLRDNORM)) requested |= FD_POLL_READ;
@@ -226,6 +227,7 @@ syscall_poll(struct interrupt_frame *frame)
   if (ready & FD_POLL_ERROR) fds[i].revents |= OS_POLLERR;
   if (ready & FD_POLL_HANGUP) fds[i].revents |= OS_POLLHUP;
   if (fds[i].revents) ready_count++;
+  fd_object_put(object);
  }
  if (deadline == 0) {
   deadline = timeout < 0 ? UINT64_MAX : timer_ticks() +
@@ -573,9 +575,12 @@ syscall_io_local(struct interrupt_frame **result_frame)
 	case SYSCALL_READV:
 	case SYSCALL_WRITEV:
 		{
-			struct fd_object *object = fd_object_for_descriptor(current_fd_table(), frame->rdi);
+			struct fd_object *object = fd_object_acquire(current_fd_table(), frame->rdi);
 			bool reading = frame->rax == SYSCALL_READV || frame->rax == SYSCALL_READ;
-			if (reading ? !pipe_is_read_endpoint(object) : !pipe_is_write_endpoint(object))
+			bool endpoint = reading ? pipe_is_read_endpoint(object) :
+			    pipe_is_write_endpoint(object);
+			fd_object_put(object);
+			if (!endpoint)
 				return false;
 			*result_frame = reading ? syscall_readv(frame) : syscall_writev(frame);
 
@@ -584,8 +589,11 @@ syscall_io_local(struct interrupt_frame **result_frame)
 	case SYSCALL_CLOSE:
 		{
 			struct fd_table *table = current_fd_table();
-			struct fd_object *object = fd_object_for_descriptor(table, frame->rdi);
-			if (!pipe_is_read_endpoint(object) && !pipe_is_write_endpoint(object))
+			struct fd_object *object = fd_object_acquire(table, frame->rdi);
+			bool endpoint = pipe_is_read_endpoint(object) ||
+			    pipe_is_write_endpoint(object);
+			fd_object_put(object);
+			if (!endpoint)
 				return false;
 			int result = fd_close(table, frame->rdi);
 			if (result != 0)
@@ -619,10 +627,12 @@ syscall_io_local(struct interrupt_frame **result_frame)
 				(void)fd_set_descriptor_flags(table,writer,OS_FD_CLOEXEC);
 			}
 			if (flags & OS_O_NONBLOCK) {
-				struct fd_object *read_end = fd_object_for_descriptor(table,reader);
-				struct fd_object *write_end = fd_object_for_descriptor(table,writer);
+				struct fd_object *read_end = fd_object_acquire(table,reader);
+				struct fd_object *write_end = fd_object_acquire(table,writer);
 				__atomic_fetch_or(&read_end->status_flags, OS_O_NONBLOCK, __ATOMIC_RELAXED);
 				__atomic_fetch_or(&write_end->status_flags, OS_O_NONBLOCK, __ATOMIC_RELAXED);
+				fd_object_put(read_end);
+				fd_object_put(write_end);
 			}
 			descriptors[0] = (uint32_t)reader;
 			descriptors[1] = (uint32_t)writer;
