@@ -24,6 +24,7 @@ cp -p "$port/overlay/raw.s" "$port/overlay/cp.s" "$build/source/src/misc/x86_64/
 for name in syscall_cp __set_thread_area clone __unmapself; do
  rm -f "$build/source/src/thread/x86_64/$name.s"
 done
+cp -p "$port/overlay/unmapself.S" "$build/source/src/thread/x86_64/__unmapself.S"
 # Return ENOSYS through musl's errno conversion, rather than a Linux trap.
 rm -f "$build/source/src/process/x86_64/vfork.s"
 cat > "$build/source/src/process/x86_64/vfork.c" <<'C'
@@ -42,7 +43,7 @@ fi
 # Upstream musl does not track headers outside its source tree. The native
 # adapters must be recompiled when their shared kernel ABI changes.
 cat > opensillicon-abi.mk <<EOF
-obj/src/conf/sysconf.o obj/src/network/sendmmsg.o obj/src/network/recvmmsg.o obj/src/misc/openpty.o obj/src/misc/opensillicon.o obj/src/misc/network.o obj/src/misc/sysctl.o obj/src/misc/uname.o obj/src/misc/getrlimit.o obj/src/misc/icmp_echo.o obj/src/misc/native_control.o obj/src/network/resolvconf.o: $(printf '%s ' "$root"/src/include/abi/*.h)
+obj/src/conf/sysconf.lo obj/src/network/sendmmsg.lo obj/src/network/recvmmsg.lo obj/src/misc/openpty.lo obj/src/misc/opensillicon.lo obj/src/misc/network.lo obj/src/misc/sysctl.lo obj/src/misc/uname.lo obj/src/misc/getrlimit.lo obj/src/misc/icmp_echo.lo obj/src/misc/native_control.lo obj/src/thread/x86_64/__unmapself.lo obj/src/network/resolvconf.lo: $(printf '%s ' "$root"/src/include/abi/*.h)
 EOF
 make -f Makefile -f opensillicon-abi.mk -j"${JOBS:-4}" > build.log 2>&1 || { tail -60 build.log; exit 1; }
 make install > install.log 2>&1

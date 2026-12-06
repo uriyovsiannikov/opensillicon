@@ -516,3 +516,19 @@ cross-compilation alone is not sufficient.
   join wake and concurrent unmap remain unverified.
   `make musl-system-check` passes (93.5 seconds) with native userspace rebuilt
   against ABI v28.
+- Replaced the exit-only `__unmapself` C overlay with an x86_64 assembly
+  override in musl's normal architecture source path. It issues native munmap
+  then native thread exit with no call, return or stack access after unmap;
+  syscall numbers come from the shared ABI header. The generic musl C fallback
+  is excluded by the architecture override. This supersedes the earlier
+  detached-stack leak audit item, but detached pthread lifecycle is still not
+  enabled or tested. Guest coverage switches eight fork children to freshly
+  mapped stacks and invokes the real libc helper, with clear-TID inside the
+  removed stack. Artifact inspection confirms one definition in libc.a and
+  the expected native traps with no stack references in the linked code.
+  Fixed adapter ABI dependencies to name the `.lo` objects actually archived
+  by this musl build, including the new helper; previous `.o` dependencies
+  did not invalidate these objects after native ABI header changes.
+  `make musl-check` passes (21.3 seconds), including the eight mapped-stack
+  exits, and `make musl-system-check` passes (93.0 seconds) after rebuilding
+  native userspace with the new libc.

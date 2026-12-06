@@ -772,6 +772,37 @@ static int module_file_check(void)
  return 0;
 }
 
+/* Switch to the mapping that __unmapself must remove, with no C frame left
+ * on that stack. The callee must complete its native exit without returning. */
+_Noreturn void unmapself_on_stack(void *top, void *base, size_t length);
+__asm__(".text\n"
+        ".type unmapself_on_stack,@function\n"
+        "unmapself_on_stack:\n"
+        "mov %rdi,%rsp\n"
+        "and $-16,%rsp\n"
+        "sub $8,%rsp\n"
+        "mov %rsi,%rdi\n"
+        "mov %rdx,%rsi\n"
+        "jmp __unmapself\n"
+        ".size unmapself_on_stack,.-unmapself_on_stack\n");
+static int unmapself_check(void)
+{
+ for(int attempt=0;attempt<8;attempt++) {
+  pid_t child=fork(); CHECK(child>=0);
+  if(!child) {
+   size_t length=65536;
+   char *stack=mmap(NULL,length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
+   if(stack==MAP_FAILED) _exit(98);
+   memset(stack,0xa5,length);
+   /* Clear-TID also lies on the removed stack: exit must tolerate this. */
+   if(syscall(SYS_set_tid_address,stack)!=getpid()) _exit(99);
+   unmapself_on_stack(stack+length,stack,length);
+  }
+  int status;
+  CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0);
+ }
+ return 0;
+}
 static int clear_tid_check(void)
 {
  CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,4,0,0,0,0,0)==-EFAULT);
@@ -1977,6 +2008,8 @@ int main(int argc, char **argv)
  CHECK(__os_raw(SYSCALL_EXECVE,(long)"/sbin/init",1,0,0,0,0)==-EFAULT);
  struct timespec t;
  if(clock_gettime(CLOCK_MONOTONIC,&t)) return 5;
+ int unmapself_result=unmapself_check();
+ if(unmapself_result) return unmapself_result;
  int clear_tid_result=clear_tid_check();
  if(clear_tid_result) return clear_tid_result;
  int umtx_result=umtx_check();
