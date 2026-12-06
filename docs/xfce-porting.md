@@ -465,3 +465,13 @@ cross-compilation alone is not sufficient.
   `make musl-system-check` also passes (94.4s).
   Whole-call readv/writev serialization across chunks is still required for
   concurrent regular-file operations before user threads are enabled.
+- Flock context ownership now has a per-open guard around the complete
+  check/release/acquire transition. The existing atomic vnode count continues
+  to arbitrate separate descriptions. No wait or scheduling occurs under this
+  guard: failed acquisition returns EAGAIN for the syscall layer to handle.
+  Final close is exclusive through fd-object reference ownership. This
+  supersedes the shared-flock context gap above. The guest check adds repeated
+  SH/EX conversions, idempotent acquisition, independent-open contention and
+  unlock through a fork-inherited description. Concurrent pthread contention
+  remains untested until thread creation is available. Kernel build and
+  `make musl-check` pass (22.2 seconds, MUSL_PASS and init exit status 0).

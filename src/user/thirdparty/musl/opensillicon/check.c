@@ -1237,6 +1237,21 @@ static int flock_check(void)
  int duplicate=dup(first);
  CHECK(duplicate>=0 && close(first)==0);
  CHECK(flock(second,LOCK_EX|LOCK_NB)==-1 && errno==EAGAIN);
+ for(int i=0;i<64;i++) {
+  CHECK(flock(duplicate,LOCK_SH)==0 && flock(duplicate,LOCK_SH)==0);
+  CHECK(flock(second,LOCK_EX|LOCK_NB)==-1 && errno==EAGAIN);
+  CHECK(flock(duplicate,LOCK_EX|LOCK_NB)==0);
+  CHECK(flock(second,LOCK_SH|LOCK_NB)==-1 && errno==EAGAIN);
+ }
+ pid_t owner_child=fork(); CHECK(owner_child>=0);
+ if(!owner_child) {
+  if(flock(duplicate,LOCK_UN)) _exit(92);
+  _exit(0);
+ }
+ int owner_status;
+ CHECK(waitpid(owner_child,&owner_status,0)==owner_child && WIFEXITED(owner_status) && !WEXITSTATUS(owner_status));
+ CHECK(flock(second,LOCK_EX|LOCK_NB)==0 && flock(second,LOCK_UN)==0);
+ CHECK(flock(duplicate,LOCK_EX|LOCK_NB)==0);
  CHECK(close(duplicate)==0 && flock(second,LOCK_EX|LOCK_NB)==0);
  CHECK(flock(second,LOCK_UN)==0);
  CHECK(flock(-1,LOCK_EX)==-1 && errno==EBADF);

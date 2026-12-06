@@ -23,6 +23,7 @@ struct vfs_file_context {
 	struct vnode *node;
 	uint32_t flags;
 	uint32_t lock;
+	struct spinlock lock_guard;
 };
 
 static struct vfs_mount *mounts;
@@ -980,7 +981,9 @@ file_lookup_at(void *context, const char *path, uint32_t uid, uint32_t gid,
 }
 
 /* A lock belongs to an open file description, so dup/fork share ownership.
- * The vnode stores either an exclusive bit or a count of shared holders. */
+ * lock_guard serializes ownership transitions through a shared description;
+ * the vnode atomic accounts for contention between separate descriptions.
+ * Final close has exclusive context ownership through the object refcount. */
 #define VFS_LOCK_EXCLUSIVE (1U << 31)
 
 static void
@@ -995,9 +998,8 @@ file_unlock(struct vfs_file_context *file)
 }
 
 static int
-file_flock(void *context, uint32_t operation)
+file_flock_locked(struct vfs_file_context *file, uint32_t operation)
 {
-	struct vfs_file_context *file = context;
 	uint32_t desired = operation & ~OS_LOCK_NB;
 
 	if (file->node->type != VNODE_REGULAR && file->node->type != VNODE_DIRECTORY)
@@ -1022,6 +1024,16 @@ file_flock(void *context, uint32_t operation)
 			return 0;
 		}
 	}
+}
+
+static int
+file_flock(void *context, uint32_t operation)
+{
+	struct vfs_file_context *file = context;
+	uint64_t flags = spinlock_lock_irqsave(&file->lock_guard);
+	int result = file_flock_locked(file, operation);
+	spinlock_unlock_irqrestore(&file->lock_guard, flags);
+	return result;
 }
 
 static void
@@ -1140,6 +1152,7 @@ open_from_as(struct vnode *directory, const char *path, uint32_t flags,
 	context->node = NULL;
 	context->flags = flags;
 	context->lock = 0;
+	context->lock_guard = (struct spinlock)SPINLOCK_INITIALIZER;
 	file = fd_object_create(&vfs_file_operations, context);
 	if (file == NULL) {
 		(void)kheap_free(context);
