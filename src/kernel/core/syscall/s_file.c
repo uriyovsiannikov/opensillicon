@@ -52,10 +52,12 @@ syscall_getdents(struct interrupt_frame *frame)
 	size_t written = 0;
 	int result;
 
-	if (fd_object_for_descriptor(table, descriptor) == NULL) {
+	struct fd_object *object = fd_object_acquire(table, descriptor);
+	if (object == NULL) {
 		syscall_error(frame, EBADF);
 		return frame;
 	}
+	fd_object_put(object);
 	if (frame->rdx == 0 || frame->rdx > OS_GETDENTS_MAX) {
 		syscall_error(frame, EINVAL);
 		return frame;
@@ -153,7 +155,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 	switch (number) {
 	case SYSCALL_FLOCK:
 		{
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			uint64_t operation = frame->rsi;
 			uint64_t mode = operation & ~((uint64_t)OS_LOCK_NB);
@@ -166,18 +168,22 @@ syscall_file_bsp(struct interrupt_frame *frame)
 			if ((operation & ~allowed) != 0 ||
 			    (mode != OS_LOCK_SH && mode != OS_LOCK_EX && mode != OS_LOCK_UN)) {
 				syscall_error(frame, EINVAL);
+				fd_object_put(object);
 				break;
 			}
 			result = object->operations->flock ?
 			    object->operations->flock(object->context, (uint32_t)operation) :
 			    -EOPNOTSUPP;
-			if (result == -EAGAIN && !(operation & OS_LOCK_NB))
+			if (result == -EAGAIN && !(operation & OS_LOCK_NB)) {
+				fd_object_put(object);
 				return process_block_on_channel(frame,
 				    fd_readiness_wait_channel());
+			}
 			if (result != 0)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = 0;
+			fd_object_put(object);
 		}
 		break;
 
@@ -223,7 +229,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 	} break;
 	case SYSCALL_FSYNC: {
 		struct fd_object *object =
-		    fd_object_for_descriptor(current_fd_table(), frame->rdi);
+		    fd_object_acquire(current_fd_table(), frame->rdi);
 		int result = !object ? -EBADF
 		    : !object->operations->sync
 		    ? -EINVAL
@@ -232,6 +238,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, errno_from_kernel(result));
 		else
 			frame->rax = 0;
+		fd_object_put(object);
 	} break;
 	case SYSCALL_SYNC: {
 		int result = block_flush_all();
@@ -367,7 +374,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, EINVAL);
 				break;
 			}
-			object = fd_object_for_descriptor(current_fd_table(),
+			object = fd_object_acquire(current_fd_table(),
 			    frame->rdi);
 			result = object == NULL ? -EBADF :
 			    fd_object_stat(object, &metadata);
@@ -389,12 +396,14 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = 0;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_CHOWN:
 	case SYSCALL_FCHOWN:
 		{
 			struct os_credentials credentials;
+			struct fd_object *object = NULL;
 			int result;
 			if (frame->rsi > UINT32_MAX || frame->rdx > UINT32_MAX) {
 				syscall_error(frame, EINVAL);
@@ -409,8 +418,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				break;
 			}
 			if (number == SYSCALL_FCHOWN) {
-				struct fd_object *object = fd_object_for_descriptor(
-				    current_fd_table(), frame->rdi);
+				object = fd_object_acquire(current_fd_table(), frame->rdi);
 				result = fd_object_chown(object, (uint32_t)frame->rsi,
 				    (uint32_t)frame->rdx);
 			} else {
@@ -430,6 +438,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = 0;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_CHDIR:
@@ -534,8 +543,9 @@ syscall_file_bsp(struct interrupt_frame *frame)
 	case SYSCALL_FSTAT:
 		{
 			struct fd_metadata metadata;
-			int result = fd_object_stat(fd_object_for_descriptor(
-			    current_fd_table(), frame->rdi), &metadata);
+			struct fd_object *object = fd_object_acquire(
+			    current_fd_table(), frame->rdi);
+			int result = fd_object_stat(object, &metadata);
 
 			if (result == 0)
 				result = stat_to_user(&metadata, frame->rsi);
@@ -543,6 +553,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = 0;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_FSTATAT:
