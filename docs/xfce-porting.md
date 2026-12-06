@@ -130,9 +130,11 @@ Additional serialization constraints:
   read/write/close/pipe paths can touch it while BSP-routed open/fcntl/dup/poll
   paths run. A shared table needs synchronization and descriptor/object
   lifetime rules; shared file offsets also need serialization.
-- `SYS_exit` currently marks a process zombie and destroys its descriptor table.
-  Add a distinct thread exit path and a process-group exit path; clear and wake
-  the `set_tid_address` word on exit for musl join/detach. Process wait must
+- `SYS_exit` and `SYS_exit_group` now have distinct native routes. `SYS_exit`
+  leaves a non-final context as a per-thread zombie; `SYS_exit_group` currently
+  runs the process exit path for the sole supported context. Add process-group
+  exit fan-out and clear/wake the `set_tid_address` word on exit for musl
+  join/detach. Process wait must
   observe process leaders only, while thread join is provided through the
   musl clear-TID/futex contract.
 - Per-thread TLS is already stored as an FS-base in the schedulable process
@@ -334,9 +336,11 @@ cross-compilation alone is not sufficient.
   context (and is exposed as TID); `group->pid` is used for process APIs.
   Parent-group links and exit status have moved to the group, and waitpid
   locates/reaps by group PID. A thread design still needs process-wide exit
-  semantics, clear-TID registration and descriptor teardown only after all
-  contexts exit. The musl overlay maps both exit calls to one kernel operation,
-  and its `__clone` remains explicitly disabled.
+  fan-out, clear-TID registration and descriptor teardown only after all
+  contexts exit. The native ABI now distinguishes `exit` and `exit_group`;
+  with one context, thread exit terminates the group, while a non-final context
+  is marked exited separately. `exit_group` currently terminates the sole
+  supported context because `__clone` remains explicitly disabled.
 - Before enabling shared-address-space execution, audit VMM mutation and TLB
   invalidation across CPUs. Address-space create/activate/destroy/clone use a
   lifecycle lock, while user page-table edits have additional locking paths;
@@ -354,8 +358,8 @@ cross-compilation alone is not sufficient.
   wakeup) uses the process-group PID. TID and PID currently have the same
   numeric value because user thread creation is still disabled. The musl guest
   check now verifies `gettid()==getpid()` for init and after `fork`;
-  `make musl-check` passes. `exit`/`exit_group`, clear-TID registration, per-thread
-  join/reap, and process-wide descriptor teardown semantics are still open.
+  `make musl-check` passes. Clear-TID registration, per-thread join/reap, and
+  process-wide descriptor teardown semantics are still open.
 - Signal state is now split along its process/thread ownership boundary: action
   dispositions and process-directed pending bits are stored in the process
   group and protected by the existing signal lock, while thread-directed
@@ -379,3 +383,12 @@ cross-compilation alone is not sufficient.
   it. `make musl-system-check` also passes in 92.3 seconds. Multi-context group
   reaping and process-list de-duplication remain untested because user thread
   creation is disabled.
+- Native `SYS_exit` and `SYS_exit_group` now use separate syscall numbers and
+  kernel dispatch. `SYS_exit` marks a non-final execution context as exited;
+  when it is the group's last live context, it follows normal process exit and
+  parent notification. `SYS_exit_group` enters the process-exit path. The guest
+  check now calls native `SYSCALL_EXIT` in a fork child and verifies its exit
+  status; existing `_Exit`, `fork` and wait checks cover `exit_group`. `make
+  musl-check` passes; true
+  multi-context exit behavior cannot be exercised until thread creation and
+  group-exit fan-out are implemented.

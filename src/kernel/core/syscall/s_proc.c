@@ -140,6 +140,8 @@ syscall_proc_bsp(struct interrupt_frame *frame)
 
 	switch (number) {
 	case SYSCALL_EXIT:
+		return process_thread_exit(frame, frame->rdi);
+	case SYSCALL_EXIT_GROUP:
 		return process_exit(frame, frame->rdi);
 	case SYSCALL_GETPPID:
 		frame->rax = process_current_ppid();

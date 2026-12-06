@@ -808,6 +808,10 @@ static int process_check(void)
  CHECK(WIFEXITED(result.status) && WEXITSTATUS(result.status)==143);
  CHECK(result.guard==0xabcdef01 && tls==456);
  CHECK(waitpid(child,NULL,WNOHANG)==-1 && errno==ECHILD);
+ child=fork(); CHECK(child>=0);
+ if(!child) __os_raw(SYSCALL_EXIT,37,0,0,0,0,0);
+ CHECK(waitpid(child,&result.status,0)==child);
+ CHECK(WIFEXITED(result.status) && WEXITSTATUS(result.status)==37);
  child=fork();
  CHECK(child>=0);
  if(!child) { for(;;) { struct timespec t={1,0}; nanosleep(&t,NULL); } }

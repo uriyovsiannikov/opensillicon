@@ -95,6 +95,7 @@ struct process {
 	bool resume_on_bsp;
 	enum process_slice_stop ap_stop_reason;
 	uint8_t requested_exit_status;
+	uint8_t thread_exit_status;
 	uint64_t waiting_for;
 	uint64_t wake_tick;
 	uint64_t select_deadline;
@@ -159,6 +160,22 @@ process_table_owned_here(void)
 
 static struct process *find_child(struct process_group *parent, uint64_t pid,
 	bool zombie_only);
+
+static size_t
+process_group_active_contexts(const struct process_group *group)
+{
+	struct process *process = process_head;
+	size_t count = 0;
+
+	if (process == NULL)
+		return 0;
+	do {
+		if (process->group == group && process->state != PROCESS_ZOMBIE)
+			count++;
+		process = process->next;
+	} while (process != process_head);
+	return count;
+}
 
 static struct process_tls_metadata
 process_tls_from_plan(const struct elf_load_plan *plan)
@@ -1790,6 +1807,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->state = PROCESS_RUNNING;
 	root->resume_on_bsp = false;
 	root->requested_exit_status = 0;
+	root->thread_exit_status = 0;
 	root->waiting_for = 0;
 	root->wake_tick = 0;
 	root->select_deadline = 0;
@@ -1999,6 +2017,7 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->state = PROCESS_READY;
 	child->resume_on_bsp = false;
 	child->requested_exit_status = 0;
+	child->thread_exit_status = 0;
 	child->waiting_for = 0;
 	child->wake_tick = 0;
 	/* Interval timers are not inherited across fork. */
@@ -2527,6 +2546,24 @@ process_real_timer(uint64_t value, uint64_t interval, bool update,
 		current_process->group->real_timer_interval = interval;
 	}
 	return 0;
+}
+
+struct interrupt_frame *
+process_thread_exit(struct interrupt_frame *frame, uint64_t status)
+{
+	struct process *process = current_process;
+	size_t active_contexts;
+
+	if (process == NULL)
+		user_return_to_kernel(status);
+	if (!process_table_owned_here())
+		process_ap_stop(frame, PROCESS_SLICE_SYSCALL);
+	active_contexts = process_group_active_contexts(process->group);
+	if (active_contexts <= 1)
+		return process_exit(frame, status);
+	process->thread_exit_status = status & 0xffU;
+	process->state = PROCESS_ZOMBIE;
+	return schedule_from(process);
 }
 
 struct interrupt_frame *

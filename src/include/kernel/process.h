@@ -93,6 +93,8 @@ int process_real_timer(uint64_t value, uint64_t interval, bool update,
     uint64_t *old_value, uint64_t *old_interval);
 struct interrupt_frame *process_exit(struct interrupt_frame *frame,
 	uint64_t status);
+struct interrupt_frame *process_thread_exit(struct interrupt_frame *frame,
+	uint64_t status);
 struct interrupt_frame *process_user_exception(
 	struct interrupt_frame *frame);
 
