@@ -314,9 +314,12 @@ unix_socket_pair(struct fd_table *table, int descriptors[2])
 {
 	int first = unix_socket_create(table);
 	int second;
+	struct fd_object *left_object, *right_object;
 	struct unix_socket_state *left, *right;
 	uint64_t flags;
 
+	if (descriptors == NULL)
+		return -EINVAL;
 	if (first < 0)
 		return first;
 	second = unix_socket_create(table);
@@ -324,8 +327,17 @@ unix_socket_pair(struct fd_table *table, int descriptors[2])
 		(void)fd_close(table, first);
 		return second;
 	}
-	left = socket_state(fd_object_for_descriptor(table, first));
-	right = socket_state(fd_object_for_descriptor(table, second));
+	left_object = fd_object_acquire(table, first);
+	right_object = fd_object_acquire(table, second);
+	left = socket_state(left_object);
+	right = socket_state(right_object);
+	if (left == NULL || right == NULL) {
+		fd_object_put(left_object);
+		fd_object_put(right_object);
+		(void)fd_close(table, first);
+		(void)fd_close(table, second);
+		return -EBADF;
+	}
 	flags = state_guard_enter();
 	left->peer = right;
 	right->peer = left;
@@ -337,6 +349,8 @@ unix_socket_pair(struct fd_table *table, int descriptors[2])
 	right->peer_uid = left->owner_uid;
 	right->peer_gid = left->owner_gid;
 	state_guard_leave(flags);
+	fd_object_put(left_object);
+	fd_object_put(right_object);
 	descriptors[0] = first;
 	descriptors[1] = second;
 	return 0;
