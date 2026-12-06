@@ -514,8 +514,12 @@ syscall_file_bsp(struct interrupt_frame *frame)
 			}
 			if ((int64_t)frame->rdi != OS_AT_FDCWD && path[0] != '/') {
 				struct vnode *directory = NULL;
-				result = fd_object_lookup_at_as(fd_object_for_descriptor(table,frame->rdi),
-				    ".",credentials.effective_uid,credentials.effective_gid,&directory);
+				struct fd_object *directory_object = fd_object_acquire(table,
+				    frame->rdi);
+				result = fd_object_lookup_at_as(directory_object, ".",
+				    credentials.effective_uid, credentials.effective_gid,
+				    &directory);
+				fd_object_put(directory_object);
 				if (!result) {
 					result = vfs_open_from_as(directory,path,(uint32_t)flags,
 					    (uint32_t)mode & ~process_get_umask(),credentials.effective_uid,
@@ -586,7 +590,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				break;
 			}
 			if (path[0] != '/' && directory_fd != OS_AT_FDCWD) {
-				directory = fd_object_for_descriptor(current_fd_table(),
+				directory = fd_object_acquire(current_fd_table(),
 				    frame->rdi);
 				if (directory == NULL) {
 					syscall_error(frame, EBADF);
@@ -600,6 +604,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				}
 			}
 			if (!process_current_credentials(&credentials)) {
+				fd_object_put(directory);
 				syscall_error(frame, ESRCH);
 				break;
 			}
@@ -609,6 +614,7 @@ syscall_file_bsp(struct interrupt_frame *frame)
 			else
 				result = vfs_lookup_at_as(base_path, path,
 				    credentials.effective_uid, credentials.effective_gid, &node);
+			fd_object_put(directory);
 			if (result != 0) {
 				syscall_error(frame, errno_from_kernel(result));
 				break;
