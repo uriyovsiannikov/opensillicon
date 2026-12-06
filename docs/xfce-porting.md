@@ -395,19 +395,21 @@ cross-compilation alone is not sufficient.
 - The process-group descriptor table now has an IRQ-safe spin lock protecting
   slot lookup, installation, duplication, flags, close, clone snapshots and
   teardown. `fd_object_acquire()` takes an object reference under that lock;
-  table-based read/write/seek/readdir paths release the reference after the
-  operation. Kernel build and `make musl-check` pass. This does not yet make
-  descriptor use safe for shared user threads: legacy syscall and IPC paths
-  still use the borrowed pointer returned by `fd_object_for_descriptor()`, and
-  open-file offsets are not serialized across simultaneous operations. Migrate
-  those users to explicit object references and add a sleepable per-object
-  offset/operation lock before enabling `CLONE_VM`; never hold the table spin
-  lock while invoking a potentially blocking file operation.
-- Follow-up descriptor lifetime hardening: poll/select now acquire and release
-  object references for readiness probes, metadata syscalls (flock, fsync,
-  fchmod, fchown and fstat) pin the object while operating, and Unix
-  `socketpair` pins both newly installed endpoints during peer linking. Kernel
-  build and `make musl-check` pass after these changes. Remaining raw descriptor
-  borrowers are concentrated in socket syscalls, path-relative file syscalls,
-  vectored I/O, and fcntl. These still block enabling user threads; convert each
-  operation to an explicit object reference, including blocking continuations.
+  table-based I/O and every syscall/IPC descriptor lookup now use owned
+  references. The old borrowed lookup API has been removed. Blocking pipe,
+  socket and audio waits use the stable global readiness channel and release
+  their object reference before scheduling. Kernel build and `make musl-check`
+  pass. Open-file offsets are not serialized across simultaneous operations,
+  and object-context locks still need review before enabling `CLONE_VM`; never
+  hold the table spin lock while invoking a potentially blocking operation.
+- Follow-up descriptor lifetime hardening: poll/select acquire and release
+  object references for readiness probes; metadata syscalls (flock, fsync,
+  fchmod, fchown and fstat) pin their objects; Unix `socketpair` pins both new
+  endpoints while linking peers; all socket and device `ioctl` syscalls pin
+  descriptor objects through operation completion. The last raw descriptor
+  lookup in `s_device.c` was eliminated. One `make musl-check` run timed out in
+  network tests because the host echo peers expired before slower guest runs
+  reached them. Their timeouts and the overall QEMU test deadline were raised;
+  the clean, uninstrumented `make musl-check` then passed, including
+  `MUSL_PASS` and init exit status 0. Concurrent file-offset semantics and
+  object-context synchronization remain open prerequisites for user threads.
