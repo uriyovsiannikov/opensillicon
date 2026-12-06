@@ -546,3 +546,20 @@ cross-compilation alone is not sufficient.
   and teardown races still need clone-enabled guest stress before claiming
   the thread lifecycle milestone. No user-thread creation is enabled yet.
   `make musl-system-check` also passes (93.0 seconds).
+- VMM mapping mutations and user copies now share a per-address-space
+  IRQ-safe gate. Private/shared map operations hold it across metadata edits,
+  page-table changes, shootdown and page release; copies and atomic word
+  access hold it until physical memory access completes. Validation alone
+  does not retain pages after returning. Composite private-map operations
+  use internal implementations to avoid recursive acquisition. NMI TLB
+  invalidation only reloads CR3 and acknowledges, so it remains serviceable
+  while a CPU contends on this gate with maskable interrupts disabled. AP
+  syscall routing is retained. Low-level mapping APIs, fork/exec lifecycle
+  interactions and lock ordering still require review before clone is enabled.
+  Kernel build and `make musl-check` pass (9.0s after adding pre-lock space
+  validation); `make musl-system-check` passes (93.3s, before that additional
+  validation). Existing guest mapping/protection/shared-memory and fork
+  checks cover regression behavior; same-space concurrent unmap/copy stress
+  still awaits user-thread creation. This replaces the earlier hypothesis
+  that a maskable shootdown IPI would preclude an IRQ-safe per-space lock:
+  the inspected implementation uses NMI and takes neither VMM lock there.

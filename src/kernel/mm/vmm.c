@@ -78,6 +78,11 @@ vmm_ap_heap_mapping_allowed(const struct address_space *space,
 	    virtual_address >= HEAP_BASE && virtual_address < HEAP_END;
 }
 
+static int vmm_private_unmap_locked(struct address_space *space, uint64_t base,
+	uint64_t requested_size);
+static int vmm_private_protect_locked(struct address_space *space, uint64_t base,
+	uint64_t length, unsigned int protection);
+
 static struct address_space **
 active_space_slot(void)
 {
@@ -561,8 +566,8 @@ vmm_unmap_shared_object(struct address_space *space, uint64_t base)
 	    unmap_shared_page, space);
 }
 
-int
-vmm_shm_create(struct address_space *space, uint64_t size,
+static int
+vmm_shm_create_locked(struct address_space *space, uint64_t size,
 	uint64_t *base_out)
 {
 	const uint64_t arena_limit = SHM_ARENA_END - PAGE_SIZE;
@@ -603,8 +608,8 @@ vmm_shm_create(struct address_space *space, uint64_t size,
 	return 0;
 }
 
-int
-vmm_shm_detach(struct address_space *space, uint64_t base)
+static int
+vmm_shm_detach_locked(struct address_space *space, uint64_t base)
 {
 	if (!initialized || !user_access_space_valid(space) ||
 	    base < SHM_ARENA_START + PAGE_SIZE ||
@@ -802,8 +807,8 @@ private_mapping_append(struct address_space *space,
 	return true;
 }
 
-int
-vmm_private_map(struct address_space *space, uint64_t size,
+static int
+vmm_private_map_locked(struct address_space *space, uint64_t size,
 	uint64_t *base_out)
 {
 	struct private_mapping *mapping = NULL;
@@ -917,8 +922,8 @@ invariant_failure:
 	kernel_halt();
 }
 
-int
-vmm_private_map_protected(struct address_space *space, uint64_t size,
+static int
+vmm_private_map_protected_locked(struct address_space *space, uint64_t size,
 	unsigned int protection, uint64_t *base_out)
 {
 	uint64_t base;
@@ -932,14 +937,14 @@ vmm_private_map_protected(struct address_space *space, uint64_t size,
 		return -EINVAL;
 	}
 	*base_out = 0;
-	result = vmm_private_map(space, size, &base);
+	result = vmm_private_map_locked(space, size, &base);
 	if (result != 0)
 		return result;
 	if (protection != (VMM_PROT_READ | VMM_PROT_WRITE)) {
 		/* No user return can occur between installation and this change. */
-		result = vmm_private_protect(space, base, size, protection);
+		result = vmm_private_protect_locked(space, base, size, protection);
 		if (result != 0) {
-			if (vmm_private_unmap(space, base, size) != 0) {
+			if (vmm_private_unmap_locked(space, base, size) != 0) {
 				klog("panic: protected mapping rollback failed\n");
 				kernel_halt();
 			}
@@ -952,8 +957,8 @@ vmm_private_map_protected(struct address_space *space, uint64_t size,
 	return 0;
 }
 
-int
-vmm_private_unmap(struct address_space *space, uint64_t base,
+static int
+vmm_private_unmap_locked(struct address_space *space, uint64_t base,
 	uint64_t requested_size)
 {
 	struct private_mapping **link;
@@ -1018,8 +1023,8 @@ vmm_private_unmap(struct address_space *space, uint64_t base,
 	return 0;
 }
 
-int
-vmm_private_unmap_complete(struct address_space *space, uint64_t base,
+static int
+vmm_private_unmap_complete_locked(struct address_space *space, uint64_t base,
 	uint64_t length)
 {
 	struct private_mapping *mapping;
@@ -1033,11 +1038,11 @@ vmm_private_unmap_complete(struct address_space *space, uint64_t base,
 	if (mapping == NULL || !vmm_private_unmap_length_matches(
 	    mapping->mapped_size, length))
 		return -EINVAL;
-	return vmm_private_unmap(space, base, mapping->requested_size);
+	return vmm_private_unmap_locked(space, base, mapping->requested_size);
 }
 
-int
-vmm_private_protect(struct address_space *space, uint64_t base,
+static int
+vmm_private_protect_locked(struct address_space *space, uint64_t base,
 	uint64_t length, unsigned int protection)
 {
 	struct private_mapping *mapping;
@@ -1157,6 +1162,7 @@ address_space_create_locked(struct address_space *space)
 	}
 	for (i = 256; i < 512; i++)
 		root[i] = kernel_root[i];
+	space->user_lock = (struct spinlock)SPINLOCK_INITIALIZER;
 	space->root_physical = physical;
 	space->shm_next_address = SHM_ARENA_START + PAGE_SIZE;
 	shm_mapping_set_init(&space->shared_mappings);
@@ -1669,8 +1675,8 @@ user_word_pointer(const struct address_space *space, uint64_t address,
 	    (address & (PAGE_SIZE - 1)));
 }
 
-bool
-vmm_read_user_u32(const struct address_space *space, uint64_t address,
+static bool
+vmm_read_user_u32_locked(const struct address_space *space, uint64_t address,
 	uint32_t *value)
 {
 	uint32_t *word = user_word_pointer(space, address, false);
@@ -1680,8 +1686,8 @@ vmm_read_user_u32(const struct address_space *space, uint64_t address,
 	return true;
 }
 
-bool
-vmm_write_user_u32(const struct address_space *space, uint64_t address,
+static bool
+vmm_write_user_u32_locked(const struct address_space *space, uint64_t address,
 	uint32_t value)
 {
 	uint32_t *word = user_word_pointer(space, address, true);
@@ -1691,8 +1697,8 @@ vmm_write_user_u32(const struct address_space *space, uint64_t address,
 	return true;
 }
 
-bool
-vmm_copy_from_user(const struct address_space *space, void *destination,
+static bool
+vmm_copy_from_user_locked(const struct address_space *space, void *destination,
 	uint64_t source, size_t length)
 {
 	uint64_t current;
@@ -1746,8 +1752,8 @@ vmm_copy_from_user(const struct address_space *space, void *destination,
 	return true;
 }
 
-bool
-vmm_copy_to_user(const struct address_space *space, uint64_t destination,
+static bool
+vmm_copy_to_user_locked(const struct address_space *space, uint64_t destination,
 	const void *source, size_t length)
 {
 	uint64_t current;
@@ -1803,8 +1809,8 @@ vmm_copy_to_user(const struct address_space *space, uint64_t destination,
 	return true;
 }
 
-bool
-vmm_validate_user_read(const struct address_space *space,
+static bool
+vmm_validate_user_read_locked(const struct address_space *space,
 	uint64_t source, size_t length)
 {
 	uint64_t current;
@@ -1833,8 +1839,8 @@ vmm_validate_user_read(const struct address_space *space,
 	return true;
 }
 
-bool
-vmm_validate_user_write(const struct address_space *space,
+static bool
+vmm_validate_user_write_locked(const struct address_space *space,
 	uint64_t destination, size_t length)
 {
 	uint64_t current;
@@ -1863,8 +1869,8 @@ vmm_validate_user_write(const struct address_space *space,
 	return true;
 }
 
-bool
-vmm_validate_user_exec(const struct address_space *space,
+static bool
+vmm_validate_user_exec_locked(const struct address_space *space,
 	uint64_t address, size_t length)
 {
 	uint64_t current;
@@ -2379,4 +2385,208 @@ vmm_physical_range_mmio_safe(uint64_t physical_address, uint64_t length)
 			return false;
 	}
 	return true;
+}
+
+/* These public operations hold the per-space gate through the complete
+ * table walk/copy or mapping transaction. A successful validation does not
+ * pin pages after it returns; callers must still check the actual copy.
+ * NMI shootdown handling only reloads CR3 and acknowledges; it never takes
+ * user_lock, so shootdown may complete while another CPU waits for it. */
+int
+vmm_private_map(struct address_space *space,
+	uint64_t size,
+	uint64_t *base_out)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_private_map_locked(space, size, base_out);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_private_map_protected(struct address_space *space,
+	uint64_t size,
+	unsigned int protection,
+	uint64_t *base_out)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_private_map_protected_locked(space, size, protection, base_out);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_private_unmap(struct address_space *space,
+	uint64_t base,
+	uint64_t requested_size)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_private_unmap_locked(space, base, requested_size);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_private_unmap_complete(struct address_space *space,
+	uint64_t base,
+	uint64_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_private_unmap_complete_locked(space, base, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_private_protect(struct address_space *space,
+	uint64_t base,
+	uint64_t length,
+	unsigned int protection)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_private_protect_locked(space, base, length, protection);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_shm_create(struct address_space *space,
+	uint64_t size,
+	uint64_t *base_out)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_shm_create_locked(space, size, base_out);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+int
+vmm_shm_detach(struct address_space *space,
+	uint64_t base)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return -EINVAL;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	int result = vmm_shm_detach_locked(space, base);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_read_user_u32(const struct address_space *space,
+	uint64_t address,
+	uint32_t *value)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_read_user_u32_locked(space, address, value);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_write_user_u32(const struct address_space *space,
+	uint64_t address,
+	uint32_t value)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_write_user_u32_locked(space, address, value);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_copy_from_user(const struct address_space *space,
+	void *destination,
+	uint64_t source,
+	size_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_copy_from_user_locked(space, destination, source, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_copy_to_user(const struct address_space *space,
+	uint64_t destination,
+	const void *source,
+	size_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_copy_to_user_locked(space, destination, source, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_validate_user_read(const struct address_space *space,
+	uint64_t source,
+	size_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_validate_user_read_locked(space, source, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_validate_user_write(const struct address_space *space,
+	uint64_t destination,
+	size_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_validate_user_write_locked(space, destination, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_validate_user_exec(const struct address_space *space,
+	uint64_t address,
+	size_t length)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	struct spinlock *lock = &((struct address_space *)space)->user_lock;
+	uint64_t flags = spinlock_lock_irqsave(lock);
+	bool result = vmm_validate_user_exec_locked(space, address, length);
+	spinlock_unlock_irqrestore(lock, flags);
+	return result;
 }

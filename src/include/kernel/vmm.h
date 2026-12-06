@@ -7,6 +7,7 @@
 
 #include "kernel/boot.h"
 #include "kernel/shm.h"
+#include "kernel/spinlock.h"
 
 struct private_mapping {
 	uint64_t base;
@@ -19,6 +20,8 @@ struct private_mapping {
 };
 
 struct address_space {
+	/* Mapping mutations and user-copy page lifetime; never taken by NMI. */
+	struct spinlock user_lock;
 	uint64_t root_physical;
 	uint64_t shm_next_address;
 	struct shm_mapping_set shared_mappings;
