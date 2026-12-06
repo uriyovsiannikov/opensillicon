@@ -79,6 +79,10 @@ struct process_group {
 	uint32_t file_creation_mask;
 	struct fd_table descriptors;
 	char current_directory[VFS_PATH_MAX];
+	struct process_group *parent;
+	uint8_t exit_status;
+	uint8_t exit_signal;
+	bool exited;
 	uint64_t real_timer_deadline;
 	uint64_t real_timer_interval;
 	struct address_space *address_space;
@@ -90,8 +94,6 @@ struct process {
 	enum process_state state;
 	bool resume_on_bsp;
 	enum process_slice_stop ap_stop_reason;
-	uint8_t exit_status;
-	uint8_t exit_signal;
 	uint8_t requested_exit_status;
 	uint64_t waiting_for;
 	uint64_t wake_tick;
@@ -107,7 +109,6 @@ struct process {
 	uint64_t local_wait_generation;
 	bool retry_pending;
 	bool retry_in_progress;
-	struct process *parent;
 	struct process *previous;
 	struct process *next;
 	struct process_group *group;
@@ -156,7 +157,7 @@ process_table_owned_here(void)
 
 #define current_process (*process_current_slot())
 
-static struct process *find_child(struct process *parent, uint64_t pid,
+static struct process *find_child(struct process_group *parent, uint64_t pid,
 	bool zombie_only);
 
 static struct process_tls_metadata
@@ -348,7 +349,7 @@ process_wake_for_signal(struct process *process)
 	    process->block_reason == PROCESS_BLOCK_NONE)
 		return;
 	if (process->block_reason == PROCESS_BLOCK_WAIT &&
-	    find_child(process, process->waiting_for, true) != NULL) {
+	    find_child(process->group, process->waiting_for, true) != NULL) {
 		process_wake_retry(process);
 		return;
 	}
@@ -494,6 +495,10 @@ process_group_create(struct address_space *address_space,
 	group->real_timer_deadline = 0;
 	group->real_timer_interval = 0;
 	group->pending_signals = 0;
+	group->parent = NULL;
+	group->exit_status = 0;
+	group->exit_signal = 0;
+	group->exited = false;
 	group->address_space = address_space;
 	group->loaded_image = loaded_image;
 	return group;
@@ -840,9 +845,9 @@ schedule_from(struct process *after)
 		if (next != NULL)
 			break;
 		if (!ap_running && current_process != NULL &&
-		    current_process->parent == NULL &&
-		    current_process->state == PROCESS_ZOMBIE) {
-			uint64_t status = current_process->exit_status;
+		    current_process->group->parent == NULL &&
+		    current_process->group->exited) {
+			uint64_t status = current_process->group->exit_status;
 
 			current_process = NULL;
 			arch_fpu_restore_kernel_state();
@@ -1097,8 +1102,8 @@ process_current_ppid(void)
 	uint64_t flags;
 	uint64_t parent_pid;
 	__asm__ volatile ("pushfq; popq %0; cli" : "=r" (flags) : : "memory");
-	parent_pid = current_process == NULL || current_process->parent == NULL ?
-	    0 : current_process->parent->group->pid;
+	parent_pid = current_process == NULL || current_process->group->parent == NULL ?
+	    0 : current_process->group->parent->pid;
 	if ((flags & (1ULL << 9)) != 0)
 		__asm__ volatile ("sti" : : : "memory");
 	return parent_pid;
@@ -1324,12 +1329,26 @@ process_info_snapshot(struct os_process_info *entries, size_t capacity)
 	if (process == NULL)
 		return 0;
 	do {
+		bool group_seen = false;
+		struct process *previous = process_head;
+
+		while (previous != process) {
+			if (previous->group == process->group) {
+				group_seen = true;
+				break;
+			}
+			previous = previous->next;
+		}
+		if (group_seen) {
+			process = process->next;
+			continue;
+		}
 		if (count == capacity)
 			return -(int)E2BIG;
 		struct os_process_info *entry = &entries[count++];
 		entry->pid = process->group->pid;
-		entry->parent_pid = process->parent == NULL ? 0 :
-		    process->parent->group->pid;
+		entry->parent_pid = process->group->parent == NULL ? 0 :
+		    process->group->parent->pid;
 		entry->state = (uint32_t)process->state;
 		entry->uid = process->group->credentials.effective_uid;
 		for (size_t i = 0; i < sizeof(entry->name); i++)
@@ -1478,7 +1497,7 @@ static struct interrupt_frame *
 process_terminate_signal(struct interrupt_frame *frame, unsigned int signo)
 {
 	if (current_process != NULL)
-		current_process->exit_signal = signo;
+		current_process->group->exit_signal = signo;
 	return process_exit(frame, 128U + signo);
 }
 
@@ -1486,7 +1505,7 @@ static struct interrupt_frame *
 process_terminate_fault(struct interrupt_frame *frame)
 {
 	if (current_process != NULL)
-		current_process->exit_signal = 11;
+		current_process->group->exit_signal = 11;
 	return process_exit(frame, 128U + 14U);
 }
 
@@ -1770,8 +1789,6 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->group->file_creation_mask = 0022U;
 	root->state = PROCESS_RUNNING;
 	root->resume_on_bsp = false;
-	root->exit_status = 0;
-	root->exit_signal = 0;
 	root->requested_exit_status = 0;
 	root->waiting_for = 0;
 	root->wake_tick = 0;
@@ -1787,7 +1804,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->local_wait_generation = 0;
 	root->retry_pending = false;
 	root->retry_in_progress = false;
-	root->parent = NULL;
+	root->group->parent = NULL;
 	root->group->current_directory[0] = '/';
 	root->group->current_directory[1] = '\0';
 	root->tls = process_tls_from_plan(&root->group->loaded_image->plan);
@@ -1981,8 +1998,6 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->group->file_creation_mask = current_process->group->file_creation_mask;
 	child->state = PROCESS_READY;
 	child->resume_on_bsp = false;
-	child->exit_status = 0;
-	child->exit_signal = 0;
 	child->requested_exit_status = 0;
 	child->waiting_for = 0;
 	child->wake_tick = 0;
@@ -1999,7 +2014,7 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->local_wait_generation = 0;
 	child->retry_pending = false;
 	child->retry_in_progress = false;
-	child->parent = current_process;
+	child->group->parent = current_process->group;
 	for (i = 0; i < sizeof(child->group->current_directory); i++)
 		child->group->current_directory[i] = current_process->group->current_directory[i];
 	child->tls = current_process->tls;
@@ -2079,6 +2094,7 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	new_entry = replacement->entry;
 	old_group = process->group;
 	replacement_group->pid = old_group->pid;
+	replacement_group->parent = old_group->parent;
 	replacement_group->credentials = old_group->credentials;
 	replacement_group->file_creation_mask = old_group->file_creation_mask;
 	replacement_group->real_timer_deadline = old_group->real_timer_deadline;
@@ -2113,6 +2129,14 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	replacement_group->credentials.saved_gid =
 	    replacement_group->credentials.effective_gid;
 	process->group = replacement_group;
+	if (process_head != NULL) {
+		struct process *child = process_head;
+		do {
+			if (child->group->parent == old_group)
+				child->group->parent = replacement_group;
+			child = child->next;
+		} while (child != process_head);
+	}
 	process_set_name(process, name);
 	process->tls = process_tls_from_plan(&replacement->plan);
 	process->user_fs_base = 0;
@@ -2187,7 +2211,7 @@ process_exec_path_env(struct interrupt_frame *frame, const char *path,
 }
 
 static struct process *
-find_child(struct process *parent, uint64_t pid, bool zombie_only)
+find_child(struct process_group *parent, uint64_t pid, bool zombie_only)
 {
 	struct process *process;
 
@@ -2195,9 +2219,9 @@ find_child(struct process *parent, uint64_t pid, bool zombie_only)
 		return NULL;
 	process = process_head;
 	do {
-		if (process->parent == parent &&
+		if (process->group->parent == parent &&
 		    (pid == PROCESS_WAIT_ANY || process->group->pid == pid) &&
-		    (!zombie_only || process->state == PROCESS_ZOMBIE))
+		    (!zombie_only || process->group->exited))
 			return process;
 		process = process->next;
 	} while (process != process_head);
@@ -2208,16 +2232,31 @@ static bool
 reap_child(struct process *parent, struct process *child,
 	uint64_t status_address, uint64_t *error)
 {
-
-	int32_t status = child->exit_signal ? child->exit_signal :
-	    (int32_t)child->exit_status << 8;
+	struct process_group *group = child->group;
+	int32_t status = group->exit_signal ? group->exit_signal :
+	    (int32_t)group->exit_status << 8;
 	if (status_address != 0 && !vmm_copy_to_user(parent->group->address_space,
 	    status_address, &status, sizeof(status))) {
 		*error = EFAULT;
 		return false;
 	}
-	remove_process(child);
-	release_process(child);
+	/* A process may have multiple execution contexts in this group. Reap all
+	 * of them together after the group has reported exit. */
+	for (;;) {
+		struct process *member = process_head;
+
+		if (member == NULL)
+			break;
+		do {
+			if (member->group == group)
+				break;
+			member = member->next;
+		} while (member != process_head);
+		if (member->group != group)
+			break;
+		remove_process(member);
+		release_process(member);
+	}
 	*error = 0;
 	return true;
 }
@@ -2239,15 +2278,15 @@ process_waitpid(struct interrupt_frame *frame, uint64_t *error)
 		*error = ECHILD;
 		return frame;
 	}
-	child = find_child(parent, pid, true);
+	child = find_child(parent->group, pid, true);
 	if (child == NULL)
-		child = find_child(parent, pid, false);
+		child = find_child(parent->group, pid, false);
 	if (child == NULL) {
 		*error = ECHILD;
 		return frame;
 	}
-	if (child->state == PROCESS_ZOMBIE) {
-		uint64_t child_id = child->id;
+	if (child->group->exited) {
+		uint64_t child_id = child->group->pid;
 
 		if (!reap_child(parent, child, frame->rsi, error))
 			return frame;
@@ -2494,7 +2533,8 @@ struct interrupt_frame *
 process_exit(struct interrupt_frame *frame, uint64_t status)
 {
 	struct process *process = current_process;
-	struct process *parent;
+	struct process_group *group;
+	struct process_group *parent;
 	struct process *child;
 
 	(void)frame;
@@ -2505,39 +2545,47 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 		process->requested_exit_status = status & 0xffU;
 		process_ap_stop(frame, PROCESS_SLICE_EXIT);
 	}
-	tty_console_framebuffer_owner_exit(process->group->pid);
-	process->exit_status = status & 0xffU;
+	group = process->group;
+	parent = group->parent;
+	tty_console_framebuffer_owner_exit(group->pid);
+	group->exit_status = status & 0xffU;
+	group->exited = true;
 	process->state = PROCESS_ZOMBIE;
-	fd_table_destroy(&process->group->descriptors);
-	parent = process->parent;
+	fd_table_destroy(&group->descriptors);
 	if (process_head != NULL) {
 		child = process_head;
 		do {
-			if (child->parent == process)
-				child->parent = parent;
+			if (child->group->parent == group)
+				child->group->parent = parent;
 			child = child->next;
 		} while (child != process_head);
 	}
-	if (parent != NULL && parent->state == PROCESS_BLOCKED &&
-	    (parent->waiting_for == PROCESS_WAIT_ANY ||
-	    parent->waiting_for == process->group->pid)) {
-		process_wake_retry(parent);
+	if (parent != NULL && process_head != NULL) {
+		child = process_head;
+		do {
+			if (child->group == parent && child->state == PROCESS_BLOCKED &&
+			    child->block_reason == PROCESS_BLOCK_WAIT &&
+			    (child->waiting_for == PROCESS_WAIT_ANY ||
+			    child->waiting_for == group->pid))
+				process_wake_retry(child);
+			child = child->next;
+		} while (child != process_head);
 	}
 	/* SIGCHLD's default disposition is ignore; preserve waitable zombies.
 	 * A caught SIGCHLD must wake event loops that reap children with
 	 * WNOHANG, even when the parent was not blocked in waitpid. */
-	if (parent != NULL && parent->state != PROCESS_ZOMBIE) {
+	if (parent != NULL && !parent->exited) {
 		bool notify;
 		uint64_t flags = spinlock_lock_irqsave(&signal_lock);
-		notify = parent->group->signal_actions.actions[OS_SIGCHLD].handler !=
-		    OS_SIGNAL_DEFAULT && parent->group->signal_actions.actions[OS_SIGCHLD].handler !=
+		notify = parent->signal_actions.actions[OS_SIGCHLD].handler !=
+		    OS_SIGNAL_DEFAULT && parent->signal_actions.actions[OS_SIGCHLD].handler !=
 		    OS_SIGNAL_IGNORE;
 		if (notify)
-			(void)os_signal_queue_pending(&parent->group->pending_signals,
+			(void)os_signal_queue_pending(&parent->pending_signals,
 			    OS_SIGCHLD);
 		spinlock_unlock_irqrestore(&signal_lock, flags);
 		if (notify)
-			process_wake_group_signal(parent->group);
+			process_wake_group_signal(parent);
 	}
 	return schedule_from(process);
 }
@@ -2551,7 +2599,7 @@ process_user_exception(struct interrupt_frame *frame)
 		user_return_to_kernel(0x100U + frame->vector);
 	}
 	if (current_process != NULL)
-		current_process->exit_signal = frame->vector == 0 ? 8 :
+		current_process->group->exit_signal = frame->vector == 0 ? 8 :
 		    frame->vector == 6 ? 4 : 11;
 	return process_exit(frame, 128U + frame->vector);
 }

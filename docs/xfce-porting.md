@@ -98,9 +98,11 @@ implemented and remaining ownership divides as follows:
   alternate signal stack, nanosleep state, and thread-clear-TID address.
 - Implemented process-group state: address space and loaded ELF image, PID/name,
   credentials and umask, working directory, descriptor table, signal
-  dispositions, process-pending signals and `ITIMER_REAL` deadline/interval.
-- Still stored per execution context: parent/child relation and waitable exit
-  status. These need explicit process-wide ownership before thread creation.
+  dispositions, process-pending signals, `ITIMER_REAL` deadline/interval,
+  parent group, and waitable exit status.
+- Still stored per execution context: the active `waitpid` request and the
+  scheduler/process-table link. Child groups are found by scanning the global
+  execution-context list; a dedicated child-group list is not implemented.
 
 This split is required before adding `CLONE_VM` semantics. A small thread-only
 change that merely aliases `address_space` would double-destroy it at reap,
@@ -283,7 +285,8 @@ cross-compilation alone is not sufficient.
   holder because user-thread creation and resource sharing are not implemented.
   Signal action dispositions and process-directed pending signals now live in
   the group; thread-directed pending signals, blocked masks, signal frames and
-  parent/child relations remain on execution contexts.
+  the active wait request remain on execution contexts. Parent-group links and
+  exit status are group-owned; waitpid reaps all contexts in an exited group.
   `make src/build/kernel.elf` and `make musl-system-check` pass after these
   changes; the latter completed shell, fork/exec, descriptor, filesystem and
   networking checks in 92.2 seconds. No pthread behavior is enabled.
@@ -326,13 +329,14 @@ cross-compilation alone is not sufficient.
   `scheduler.c` has a kernel stack and C entry point only; it is not a user
   context and cannot directly host pthreads. Thread support must extend the
   user-context scheduler and lifecycle rather than reuse the kernel worker API.
-- The process group now holds shared address-space and descriptor ownership,
-  but group references still have one holder. `process->id` is also still used
-  as the externally reported PID and process-table identity. A thread design
-  must introduce distinct TID and TGID semantics, define which context is the
-  process leader, and make wait/reap and `exit` versus `exit_group` operate on
-  the right lifetime. The musl syscall overlay currently maps both exit calls
-  to the same kernel operation, and its `__clone` remains explicitly disabled.
+- The process group holds shared address-space and descriptor ownership, but
+  group references still have one holder. `process->id` identifies an execution
+  context (and is exposed as TID); `group->pid` is used for process APIs.
+  Parent-group links and exit status have moved to the group, and waitpid
+  locates/reaps by group PID. A thread design still needs process-wide exit
+  semantics, clear-TID registration and descriptor teardown only after all
+  contexts exit. The musl overlay maps both exit calls to one kernel operation,
+  and its `__clone` remains explicitly disabled.
 - Before enabling shared-address-space execution, audit VMM mutation and TLB
   invalidation across CPUs. Address-space create/activate/destroy/clone use a
   lifecycle lock, while user page-table edits have additional locking paths;
@@ -344,7 +348,7 @@ cross-compilation alone is not sufficient.
   contract and per-thread exit/join bookkeeping, and (4) add a real blocking
   synchronization primitive before enabling pthread creation. Keep `__clone`
   failing until the invariants and guest tests are in place.
-- Implemented the first ID split slice: native syscall 126 reports the
+- Implemented the ID split: native syscall 126 reports the
   execution-context TID, musl routes `gettid` and `set_tid_address` through it,
   and process-facing PID reporting/lookup (`ps`, `kill`, `waitpid`, parent
   wakeup) uses the process-group PID. TID and PID currently have the same
@@ -365,5 +369,13 @@ cross-compilation alone is not sufficient.
   exec checks. The `ITIMER_REAL` deadline and interval are now group-owned;
   fork starts with a disarmed timer and exec preserves the running timer. Kernel
   build and `make musl-check` pass, including the timer/fork checks. Child/wait
-  ownership still needs to move off individual contexts before multithreaded
-  processes are correct.
+  ownership is now group-based. Parent-group ownership and group exit status
+  are independent of the context that called `fork`; `waitpid` matches and
+  returns group PIDs, SIGCHLD queues to the parent group, exiting a group
+  reparents its child groups, and reaping removes all contexts in an exited
+  group. `make src/build/kernel.elf` and `make musl-check` pass, covering the
+  existing fork/waitpid/status, process-list and signal checks. Process-list
+  snapshots emit one row per group even if multiple execution contexts share
+  it. `make musl-system-check` also passes in 92.3 seconds. Multi-context group
+  reaping and process-list de-duplication remain untested because user thread
+  creation is disabled.
