@@ -5,7 +5,13 @@ CC := gcc
 LD := ld
 XORRISO ?= xorriso
 QEMU ?= qemu-system-x86_64
-OVMF_CODE ?= /usr/share/OVMF/OVMF_CODE.fd
+# Distributions install x86_64 UEFI firmware under different names.
+OVMF_CODE ?= $(firstword $(wildcard \
+	/usr/share/OVMF/OVMF_CODE.fd \
+	/usr/share/OVMF/OVMF_CODE_4M.fd \
+	/usr/share/edk2/ovmf/OVMF_CODE.fd \
+	/usr/share/edk2/x64/OVMF_CODE.fd \
+	/usr/share/qemu/edk2-x86_64-code.fd))
 BUILD_DIR := src/build
 ISO_ROOT := $(BUILD_DIR)/iso_root
 LIBC_BUILD_DIR := src/build/musl/sysroot/lib

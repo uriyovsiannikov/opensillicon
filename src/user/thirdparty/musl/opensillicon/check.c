@@ -27,6 +27,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/select.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -462,6 +463,32 @@ static int signals_check(void)
  CHECK(signal(SIGPIPE,SIG_IGN)!=SIG_ERR && raise(SIGPIPE)==0);
  action.sa_flags=SA_SIGINFO;
  CHECK(sigaction(SIGUSR1,&action,NULL)==-1 && errno==EOPNOTSUPP);
+ return 0;
+}
+static int interval_timer_lifecycle_check(void)
+{
+ struct itimerval timer;
+ CHECK(getitimer(ITIMER_REAL,&timer)==0 && !timer.it_value.tv_sec &&
+     !timer.it_value.tv_usec && !timer.it_interval.tv_sec && !timer.it_interval.tv_usec);
+ const struct itimerval armed={.it_value={60,0},.it_interval={30,0}};
+ CHECK(setitimer(ITIMER_REAL,&armed,NULL)==0);
+ /* Exiting children leave timer values in reclaimed process allocations.
+  * A later fork must start disarmed even when its parent is armed. */
+ for(int i=0;i<32;i++) {
+  pid_t child=fork(); CHECK(child>=0);
+  if(!child) {
+   if(getitimer(ITIMER_REAL,&timer) || timer.it_value.tv_sec ||
+       timer.it_value.tv_usec || timer.it_interval.tv_sec || timer.it_interval.tv_usec)
+    _exit(119);
+   _exit(setitimer(ITIMER_REAL,&armed,NULL)==0 ? 0 : 120);
+  }
+  int status;
+  CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
+ }
+ const struct itimerval disarmed={0};
+ CHECK(setitimer(ITIMER_REAL,&disarmed,NULL)==0);
+ CHECK(getitimer(ITIMER_REAL,&timer)==0 && !timer.it_value.tv_sec &&
+     !timer.it_value.tv_usec && !timer.it_interval.tv_sec && !timer.it_interval.tv_usec);
  return 0;
 }
 static volatile sig_atomic_t usr2_count, custom_mask_valid, usr1_inside;
@@ -1872,6 +1899,8 @@ int main(int argc, char **argv)
  if(exec_result) return exec_result;
  int process_result=process_check();
  if(process_result) return process_result;
+ int timer_result=interval_timer_lifecycle_check();
+ if(timer_result) return timer_result;
  int shell_result=shell_path_check();
  if(shell_result) return shell_result;
  int shell_pty_result=shell_pty_check();

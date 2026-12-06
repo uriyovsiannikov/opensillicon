@@ -15,7 +15,7 @@ ifneq ($(filter clean,$(MAKECMDGOALS)),)
 .NOTPARALLEL:
 endif
 
-.PHONY: clean iso live-iso kernel modules root run run-gui run-live pkg-new pkg-publish
+.PHONY: clean iso live-iso kernel modules root run run-gui run-live check-ovmf pkg-new pkg-publish
 root: $(ROOT_IMAGE)
 
 pkg-new:
@@ -24,22 +24,28 @@ pkg-new:
 pkg-publish:
 	PKGS="$(PKGS)" python3 src/tools/pkg/scripts/pkg-publish.py
 
-run: iso $(ROOT_IMAGE)
-	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -bios $(OVMF_CODE) -cdrom $(BUILD_DIR)/opensillicon.iso \
+check-ovmf:
+	@test -n "$(OVMF_CODE)" && test -r "$(OVMF_CODE)" || { \
+		echo 'UEFI firmware not found. Install OVMF/edk2 or set OVMF_CODE=/path/to/firmware.fd.' >&2; \
+		exit 1; \
+	}
+
+run: check-ovmf iso $(ROOT_IMAGE)
+	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" -cdrom $(BUILD_DIR)/opensillicon.iso \
 		-drive file=$(ROOT_IMAGE),if=none,id=rootdisk,format=raw \
 		-device ide-hd,drive=rootdisk,bus=ide.0 \
 		-netdev user,id=net0,net=10.15.3.0/24,host=10.15.3.2,dhcpstart=10.15.3.15 \
 		-device e1000,netdev=net0,id=e1000,mac=52:54:00:15:03:01 \
 		-serial stdio -display none
 
-run-live:
-	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -smp 2 -bios $(OVMF_CODE) \
+run-live: check-ovmf live-iso
+	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -smp 2 -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" \
 		-cdrom $(BUILD_DIR)/opensillicon-live.iso \
 		-netdev user,id=net0,net=10.15.3.0/24,host=10.15.3.2,dhcpstart=10.15.3.15 \
 		-device e1000,netdev=net0,id=e1000,mac=52:54:00:15:03:01 -serial stdio
 
-run-gui:
-	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -smp 8 -bios $(OVMF_CODE) -cdrom $(BUILD_DIR)/opensillicon.iso \
+run-gui: check-ovmf
+	$(QEMU) -machine q35 -cpu $(QEMU_CPU) -m 1024M -smp 8 -drive if=pflash,format=raw,readonly=on,file="$(OVMF_CODE)" -cdrom $(BUILD_DIR)/opensillicon.iso \
 		-drive file=$(ROOT_IMAGE),if=none,id=rootdisk,format=raw \
 		-device ide-hd,drive=rootdisk,bus=ide.0 -nic none \
 		-netdev user,id=net0,net=10.15.3.0/24,host=10.15.3.2,dhcpstart=10.15.3.15 \

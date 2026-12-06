@@ -1679,6 +1679,8 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->requested_exit_status = 0;
 	root->waiting_for = 0;
 	root->wake_tick = 0;
+	root->real_timer_deadline = 0;
+	root->real_timer_interval = 0;
 	root->select_deadline = 0;
 	root->nanosleep_start_tick = 0;
 	root->nanosleep_seconds = 0;
@@ -1874,6 +1876,9 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->requested_exit_status = 0;
 	child->waiting_for = 0;
 	child->wake_tick = 0;
+	/* Interval timers are not inherited across fork. */
+	child->real_timer_deadline = 0;
+	child->real_timer_interval = 0;
 	child->select_deadline = 0;
 	child->nanosleep_start_tick = 0;
 	child->nanosleep_seconds = 0;

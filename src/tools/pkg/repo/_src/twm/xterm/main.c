@@ -2133,6 +2133,23 @@ my_utmp_id(char *device)
 }
 #endif /* USE_SYSV_UTMP */
 
+#ifdef OPEN_SILLICON
+/* This port returns EINTR for interrupted syscalls; SA_RESTART is not
+ * implemented.  musl's signal() requests it, so install handlers directly. */
+static void (*opensillicon_signal(int signo, void (*handler)(int)))(int)
+{
+    struct sigaction action, previous;
+
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = handler;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(signo, &action, &previous) < 0)
+	return SIG_ERR;
+    return previous.sa_handler;
+}
+#define signal opensillicon_signal
+#endif
+
 #ifdef USE_POSIX_SIGNALS
 
 typedef void (*sigfunc) (int);
@@ -2147,7 +2164,9 @@ posix_signal(int signo, sigfunc func)
 
     act.sa_handler = func;
     sigemptyset(&act.sa_mask);
-#ifdef SA_RESTART
+#ifdef OPEN_SILLICON
+    act.sa_flags = 0;
+#elif defined(SA_RESTART)
     act.sa_flags = SA_NOCLDSTOP | SA_RESTART;
 #else
     act.sa_flags = SA_NOCLDSTOP;
