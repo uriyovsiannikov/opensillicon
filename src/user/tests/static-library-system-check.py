@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the static PCRE2 package in a real OpenSillicon QEMU guest."""
+"""Exercise a static library smoke package in an OpenSillicon QEMU guest."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -8,9 +9,13 @@ import subprocess
 import tempfile
 import time
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--library", choices=("pcre2", "libffi"), default="pcre2")
+library = parser.parse_args().library
+version = {"pcre2": "10.49", "libffi": "3.4.8"}[library]
 root = Path(__file__).resolve().parents[3]
 build = root / "src/build"
-output = build / "pcre2-system-check"
+output = build / (library + "-system-check")
 output.mkdir(parents=True, exist_ok=True)
 log = output / "serial.log"
 log.unlink(missing_ok=True)
@@ -18,8 +23,8 @@ firmware = os.environ.get("OVMF_CODE")
 if not firmware or not Path(firmware).is_file():
     raise SystemExit("OVMF_CODE must name a readable UEFI firmware image")
 qemu = os.environ.get("QEMU", "qemu-system-x86_64")
-cert = build / "pcre2-test-tls/ca.pem"
-key = build / "pcre2-test-tls/server.key"
+cert = build / (library + "-test-tls/ca.pem")
+key = build / (library + "-test-tls/server.key")
 server = subprocess.Popen([
     str(build / "pkg/pkg-server"), "--repo", str(root / "src/tools/pkg/repo"),
     "--bind", "0.0.0.0", "--port", "8443", "--cert", str(cert),
@@ -40,7 +45,7 @@ def wait_for(process, expected, offset=0, timeout=60):
 
 
 try:
-    with tempfile.TemporaryDirectory(prefix="pcre2-qmp-") as temporary:
+    with tempfile.TemporaryDirectory(prefix=library + "-qmp-") as temporary:
         qmp_path = str(Path(temporary) / "qmp.sock")
         q = subprocess.Popen([
             qemu, "-accel", "kvm", "-machine", "q35", "-cpu", "host",
@@ -103,13 +108,13 @@ try:
                 type_command("doas /bin/pkg update")
                 wait_for(q, "Repository updated:", offset, 60)
                 offset = len(log.read_text(errors="replace"))
-                type_command("doas /bin/pkg add pcre2-smoke")
-                wait_for(q, "Installed pcre2-smoke 10.49", offset, 60)
+                type_command(f"doas /bin/pkg add {library}-smoke")
+                wait_for(q, f"Installed {library}-smoke {version}", offset, 60)
                 offset = len(log.read_text(errors="replace"))
-                type_command("pcre2-smoke")
-                wait_for(q, "PCRE2_STATIC_OK", offset, 30)
+                type_command(library + "-smoke")
+                wait_for(q, library.upper() + "_STATIC_OK", offset, 30)
                 wait_for(q, "/# ", offset, 30)
-                print("PCRE2_SYSTEM_PASS: static ASCII and UTF/UCP regex execution")
+                print(library.upper() + "_SYSTEM_PASS: static library execution")
         finally:
             q.terminate()
             try:

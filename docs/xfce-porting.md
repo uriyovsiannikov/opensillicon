@@ -588,3 +588,23 @@ cross-compilation alone is not sufficient.
   an invariant failure. Kernel build, `make musl-check` (22.0s) and
   `make musl-system-check` (95.1s) pass. Actual multi-context exec remains
   unverified until clone-enabled tests are available.
+- Added static libffi 3.4.8 as the next GObject dependency using the existing
+  builder/package conventions: `make libffi`, `libffi-smoke` and
+  `libffi-system-check`. Upstream release archive is pinned at
+  https://github.com/libffi/libffi/releases/download/v3.4.8/libffi-3.4.8.tar.gz
+  with SHA-256 bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b.
+  The target uses isolated musl headers, removes host Linux predefined macros,
+  disables shared libraries/docs and caches unavailable memfd_create as no.
+  Headers, archive and pkg-config data install under `src/build/libffi/stage`.
+  A static target ELF calls a C function via ffi_call using int/double/long
+  arguments and checks the result. `make libffi-system-check` passes (23.5s),
+  including HTTPS package installation and LIBFFI_STATIC_OK in OpenSillicon.
+  No interpreter/shared dependency is present. Closures/executable trampolines
+  remain unverified; this test proves ffi_call, not complete libffi API support.
+  PCRE2 and libffi now share `static-library-system-check.py` to avoid a second
+  copy of QEMU/package-test orchestration. Preparing GLib 2.80.5 from GNOME's
+  2.80 release series next; GTK1/XMMS prefixes remain separate.
+  The shared runner also passes `make pcre2-system-check` (23.6s), preserving
+  PCRE2_STATIC_OK/PCRE2_SYSTEM_PASS. GLib 2.80.5 has been downloaded and checked
+  against GNOME's published checksum:
+  9f23a9de803c695bbfde7e37d6626b18b9a83869689dd79019bf3ae66c3e6771.

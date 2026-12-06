@@ -70,7 +70,53 @@ pcre2-system-check: pcre2-smoke-package \
 	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
 		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/pcre2-test-tls/ca.pem
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
-		python3 src/user/tests/pcre2-system-check.py
+		python3 src/user/tests/static-library-system-check.py
+
+# Static foreign-function calls used by GObject signal marshalling.
+LIBFFI_ARCHIVE := $(BUILD_DIR)/libffi/lib/libffi.a
+.PHONY: libffi
+libffi: $(LIBFFI_ARCHIVE)
+
+$(LIBFFI_ARCHIVE): src/tools/builders/build_libffi.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) src/mk/common.mk
+	sh src/tools/builders/build_libffi.sh
+
+LIBFFI_SMOKE := $(BUILD_DIR)/libffi/libffi-smoke.elf
+LIBFFI_SMOKE_STAGE := $(BUILD_DIR)/libffi/smoke-stage
+LIBFFI_SMOKE_PKG := src/tools/pkg/repo/_pkges/libffi-smoke-3.4.8.spkg
+$(BUILD_DIR)/libffi/libffi-smoke.o: src/user/tests/libffi-smoke.c \
+		$(LIBFFI_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/libffi/stage/usr/include -c $< -o $@
+
+$(LIBFFI_SMOKE): $(BUILD_DIR)/libffi/libffi-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(LIBFFI_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/libffi/libffi-smoke.o -Wl,--start-group \
+		$(LIBFFI_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: libffi-smoke libffi-smoke-package
+libffi-smoke: $(LIBFFI_SMOKE)
+libffi-smoke-package: $(LIBFFI_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(LIBFFI_SMOKE_STAGE)
+	mkdir -p $(LIBFFI_SMOKE_STAGE)/usr/bin
+	cp $(LIBFFI_SMOKE) $(LIBFFI_SMOKE_STAGE)/usr/bin/libffi-smoke
+	$(BUILD_DIR)/pkg/pkg-build libffi-smoke 3.4.8 $(LIBFFI_SMOKE_STAGE) \
+		$(LIBFFI_SMOKE_PKG) 'LIBFFI static guest smoke test'
+
+.PHONY: libffi-system-check
+libffi-system-check: libffi-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/libffi-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/libffi-test-tls/server.key \
+		-out $(BUILD_DIR)/libffi-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/libffi-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library libffi
 
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
