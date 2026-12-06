@@ -43,6 +43,7 @@ flock 9
 		"$root/src/tools/builders/build_x11_if_needed.sh" \
 		"$root/src/tools/builders/build_x11_apps.sh" \
 		"$root/src/tools/builders/build_feh.sh" \
+		"$root/src/user/pkg/Makefile" \
 		"$root/src/user/c_linker.ld" \
 		-type d \( -name .git -o -name __pycache__ \) -prune -o -type f ! -name '*.pyc' -print0 2>/dev/null | sort -z | xargs -0 sha256sum
 } | sha256sum | cut -d ' ' -f 1 > "$tmp"

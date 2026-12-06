@@ -262,8 +262,8 @@ cross-compilation alone is not sufficient.
   and all scripted shell, filesystem, networking, package, process-list and
   syscall checks passed (92 seconds), including a second pass after the musl
   wrapper change (92 seconds). `make musl-check` also passes in the standalone
-  QEMU guest. A current graphical TinyX smoke test is still outstanding; the
-  current source build stops because host `autoreconf` is absent.
+  QEMU guest. TinyX, twm, xterm and feh now build and are assembled into the
+  `twm-1.0.1.spkg` package. A graphical guest smoke test is still outstanding.
 - Milestone 2: initial plan drafted; source inspection of every XFCE 4.20.0
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
@@ -271,7 +271,13 @@ cross-compilation alone is not sufficient.
 - Implemented and verified: both musl guest checks now use the discovered
   firmware, the static probe links the target sysroot, and ncurses embeds its
   terminal fallbacks without relying on preinstalled host tic utilities. The
-  current graphical source build is blocked at missing host `autoreconf` after
-  libXfont built. The thread ownership and SMP serialization audit above is
-  complete enough to guide the next design/code step; no kernel thread changes
-  have been made yet.
+  X11 build now installs pinned xorgproto 2024.1 headers and legacy pkg-config
+  metadata before configuring TinyX, and supplies the bundled pthread-stubs
+  metadata for libxcb. Autotools regeneration is disabled for bundled X11
+  dependencies whose generated inputs are already present. The host used for
+  this build lacked the normal X11 toolchain, so Alpine 3.25 host tools were
+  unpacked only under ignored `src/build/host-tools`; a clean build still
+  expects Autoconf, Automake, Libtool, Perl, Meson, Ninja, Bison and Flex on the
+  host. The thread ownership and SMP serialization audit above is complete
+  enough to guide the next design/code step; no kernel thread changes have been
+  made yet.

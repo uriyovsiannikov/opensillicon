@@ -16,7 +16,7 @@ if [ "${1:-full}" != relink ]; then
 feh_force=-B
 mkdir -p "$root/src/build/x11/libpng"
 cd "$root/src/build/x11/libpng"
-CPPFLAGS="$cppflags" CFLAGS="$cflags" LDFLAGS="-L$root/src/build/libz" \
+CPPFLAGS="$cppflags" CFLAGS="$cflags" LDFLAGS="-no-pie -L$root/src/build/libz" \
     build_component "LIB libpng configure" "$root/src/tools/pkg/repo/_src/twm/deps/libpng/configure" --build="$build_triplet" --host=x86_64-elf \
     --prefix="$prefix" --disable-shared --enable-static --disable-tools \
     --disable-tests --without-libpng-compat
@@ -58,8 +58,10 @@ CPPFLAGS="$cppflags" CFLAGS="$cflags" LDFLAGS="-L$prefix/lib" \
     --without-j2k --without-jxl --without-ps --without-raw --without-svg \
     --without-tiff --without-webp --without-y4m --without-bz2 \
     --without-lzma --without-zlib --without-id3
-build_component "LIB Imlib2" make -j2 -C src/lib
-build_component "LIB Imlib2 install" make -C src/lib install
+build_component "LIB Imlib2" make -j2 -C src/lib \
+    ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+build_component "LIB Imlib2 install" make -C src/lib install \
+    ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 # Give every built-in module its own public descriptor. The codecs otherwise
 # keep their upstream private functions and Imlib2 loader ABI.
 for codec in png jpeg pnm bmp qoi xpm xbm tga argb; do

@@ -33,21 +33,33 @@ build_autotools() {
 		build_component "LIB $name configure" "$source/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
 		--disable-shared --enable-static --disable-docs --disable-specs \
 		--disable-tcp-transport "$@"
-	build_component "LIB $name" make -j2
-	build_component "LIB $name install" make install
+	build_component "LIB $name" make -j2 \
+		ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+	build_component "LIB $name install" make install \
+		ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 }
 
 mkdir -p "$prefix"
+test -f "$prefix/share/pkgconfig/xproto.pc" || {
+	echo "xorgproto must be installed before building X11 clients" >&2
+	exit 1
+}
+
 mkdir -p "$root/src/build/x11/xcb-proto"
 cd "$root/src/build/x11/xcb-proto"
 CPPFLAGS="$common_cpp" CFLAGS="$common_c" \
 build_component "LIB xcb-proto configure" "$root/src/tools/pkg/repo/_src/twm/deps/xcb-proto/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix"
-build_component "LIB xcb-proto" make -j2
-build_component "LIB xcb-proto install" make install
+build_component "LIB xcb-proto" make -j2 \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+build_component "LIB xcb-proto install" make install \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 
 ac_cv_func_explicit_bzero=no build_autotools libXau --disable-xthreads
 
 # libxcb uses a single-thread compatibility header and local Unix sockets.
+install -D -m 644 \
+	"$root/src/tools/pkg/repo/_src/twm/deps/libxcb/pthread-stubs.pc" \
+	"$prefix/lib/pkgconfig/pthread-stubs.pc"
 mkdir -p "$root/src/build/x11/libxcb"
 cd "$root/src/build/x11/libxcb"
 xcb_cpp="-DOPEN_SILLICON -nostdinc -I$root/src/build/musl/sysroot/include -I$root/src/tools/pkg/repo/_src/twm/deps/libxcb/include -I$root/src/tools/pkg/repo/_src/twm/deps/libxcb/src -I$root/src/tools/pkg/repo/_src/twm/deps/libXau/include -I$prefix/include -isystem $gcc_include -idirafter /usr/include"
@@ -62,8 +74,10 @@ cd "$root/src/build/x11/libxtrans"
 CPPFLAGS="$common_cpp" CFLAGS="$common_c" \
 	build_component "LIB libxtrans configure" "$root/src/tools/pkg/repo/_src/twm/deps/libxtrans/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
 	--disable-tcp-transport
-build_component "LIB libxtrans" make -j2
-build_component "LIB libxtrans install" make install
+build_component "LIB libxtrans" make -j2 \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+build_component "LIB libxtrans install" make install \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 
 mkdir -p "$root/src/build/x11/libX11"
 cd "$root/src/build/x11/libX11"
@@ -72,8 +86,10 @@ ac_cv_func_dlopen=no CPPFLAGS="$x11_cpp" CFLAGS="$common_c" \
 	build_component "LIB libX11 configure" "$root/src/tools/pkg/repo/_src/twm/deps/libX11/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
 	--disable-shared --enable-static --disable-xthreads \
 	--disable-thread-safety-constructor --disable-xf86bigfont
-build_component "LIB libX11" make -j2
-build_component "LIB libX11 install" make install
+build_component "LIB libX11" make -j2 \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+build_component "LIB libX11 install" make install \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 install -D -m 644 src/xlibi18n/.libs/libi18n.a "$prefix/lib/libi18n.a"
 
 build_autotools libXext
@@ -91,8 +107,10 @@ CPPFLAGS="$common_cpp -I$root/src/tools/pkg/repo/_src/twm/deps/libXpm/include" C
 	ac_cv_func_closefrom=no ac_cv_func_close_range=no \
 	build_component "LIB libXpm configure" "$root/src/tools/pkg/repo/_src/twm/deps/libXpm/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
 	--disable-shared --enable-static --disable-docs --disable-specs
-build_component "LIB libXpm" make -j2 -C src
-build_component "LIB libXpm install" make -C src install
+build_component "LIB libXpm" make -j2 -C src \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+build_component "LIB libXpm install" make -C src install \
+	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 install -D -m 644 xpm.pc "$prefix/lib/pkgconfig/xpm.pc"
 install -D -m 644 "$root/src/tools/pkg/repo/_src/twm/deps/libXpm/include/X11/xpm.h" "$prefix/include/X11/xpm.h"
 

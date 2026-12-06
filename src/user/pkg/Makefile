@@ -140,6 +140,13 @@ LIBFONTENC_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin \
 LIBFONTENC_OBJECTS := $(addprefix $(LIBFONTENC_BUILD_DIR)/,fontenc.o encparse.o reallocarray.o)
 LIBFONTENC_PKGCONFIG := $(LIBFONTENC_BUILD_DIR)/pkgconfig
 LIBFONTENC_PC := $(LIBFONTENC_PKGCONFIG)/fontenc.pc
+XORGPROTO_BUILD_DIR := $(BUILD_DIR)/x11/xorgproto
+XORGPROTO_ARCHIVE := $(XORGPROTO_BUILD_DIR)/download/xorgproto-2024.1.tar.xz
+XORGPROTO_SOURCE_DIR := $(XORGPROTO_BUILD_DIR)/source
+XORGPROTO_CONFIG_DIR := $(XORGPROTO_BUILD_DIR)/build
+XORGPROTO_INSTALL_STAMP := $(XORGPROTO_BUILD_DIR)/.installed
+XORGPROTO_SHA256 := 372225fd40815b8423547f5d890c5debc72e88b91088fbfb13158c20495ccb59
+MESON ?= meson
 
 $(LIBFONTENC_BUILD_DIR):
 	mkdir -p $@
@@ -167,6 +174,28 @@ $(LIBFONTENC_PC): $(LIBFONTENC_ARCHIVE)
 		'Version: 1.1.8' \
 		'Libs: $${libdir}/libfontenc.a' \
 		'Cflags: -I$${includedir}' > $@
+
+$(XORGPROTO_ARCHIVE):
+	mkdir -p $(@D)
+	curl --fail --location --silent --show-error \
+		https://xorg.freedesktop.org/archive/individual/proto/xorgproto-2024.1.tar.xz \
+		-o $@.tmp
+	printf '%s  %s\n' $(XORGPROTO_SHA256) $@.tmp | sha256sum -c -
+	mv $@.tmp $@
+
+$(XORGPROTO_INSTALL_STAMP): $(XORGPROTO_ARCHIVE)
+	mkdir -p $(XORGPROTO_SOURCE_DIR)
+	printf '%s  %s\n' $(XORGPROTO_SHA256) $(XORGPROTO_ARCHIVE) | sha256sum -c -
+	tar -xf $(XORGPROTO_ARCHIVE) -C $(XORGPROTO_SOURCE_DIR) --strip-components=1
+	if test -f $(XORGPROTO_CONFIG_DIR)/build.ninja; then \
+		$(MESON) setup --reconfigure $(XORGPROTO_CONFIG_DIR) $(XORGPROTO_SOURCE_DIR) \
+			--prefix=$(abspath $(X11_PREFIX)) --buildtype=release -Dlegacy=true; \
+	else \
+		$(MESON) setup $(XORGPROTO_CONFIG_DIR) $(XORGPROTO_SOURCE_DIR) \
+			--prefix=$(abspath $(X11_PREFIX)) --buildtype=release -Dlegacy=true; \
+	fi
+	$(MESON) install -C $(XORGPROTO_CONFIG_DIR)
+	touch $@
 
 LIBXFONT_CPPFLAGS := -nostdinc -I$(abspath src/build/musl/sysroot/include) \
 	-I$(abspath src/tools/pkg/repo/_src/twm/deps/libz) -I$(abspath src/tools/pkg/repo/_src/twm/tinyx/include) \
@@ -217,7 +246,8 @@ TINYX_SOURCES := $(shell find src/tools/pkg/repo/_src/twm/tinyx -type f ! -path 
 TINYX_CONFIG_STAMP := $(TINYX_BUILD_DIR)/.opensillicon-configured
 $(TINYX_CONFIG_STAMP): $(TINYX_SOURCES) src/user/pkg/Makefile src/mk/common.mk \
         $(wildcard src/build/musl/sysroot/include/*.h src/build/musl/sysroot/include/sys/*.h) \
-        $(wildcard src/include/abi/*.h) src/user/c_linker.ld | $(LIBXFONT_ARCHIVE) \
+        $(wildcard src/include/abi/*.h) src/user/c_linker.ld \
+		$(XORGPROTO_INSTALL_STAMP) | $(LIBXFONT_ARCHIVE) \
         $(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o
 	mkdir -p $(TINYX_SOURCE_DIR) $(TINYX_BUILD_DIR)
 	tar --exclude=.git -cf - -C src/tools/pkg/repo/_src/twm/tinyx . | tar -xf - -C $(TINYX_SOURCE_DIR)
@@ -231,7 +261,7 @@ $(TINYX_CONFIG_STAMP): $(TINYX_SOURCES) src/user/pkg/Makefile src/mk/common.mk \
 			-Wl,--build-id=none -Wl,-z,noexecstack \
 			-Wl,-T,$(abspath src/user/c_linker.ld)' \
 		CPPFLAGS='$(TINYX_CPPFLAGS)' CFLAGS='$(TINYX_CFLAGS)' \
-		PKG_CONFIG_PATH='$(abspath $(LIBXFONT_BUILD_DIR))'$${PKG_CONFIG_PATH:+:"$$PKG_CONFIG_PATH"} \
+		PKG_CONFIG_PATH='$(abspath $(LIBXFONT_BUILD_DIR)):$(abspath $(LIBFONTENC_PKGCONFIG)):$(abspath $(X11_PREFIX)/share/pkgconfig)'$${PKG_CONFIG_PATH:+:"$$PKG_CONFIG_PATH"} \
 		ac_cv_func_readlink=no \
 		ac_cv_lib_z_inflateInit2_=yes ac_cv_lib_m_hypot=yes \
 		$(abspath $(TINYX_SOURCE_DIR))/configure --host=x86_64-elf \
