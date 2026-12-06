@@ -403,3 +403,11 @@ cross-compilation alone is not sufficient.
   those users to explicit object references and add a sleepable per-object
   offset/operation lock before enabling `CLONE_VM`; never hold the table spin
   lock while invoking a potentially blocking file operation.
+- Follow-up descriptor lifetime hardening: poll/select now acquire and release
+  object references for readiness probes, metadata syscalls (flock, fsync,
+  fchmod, fchown and fstat) pin the object while operating, and Unix
+  `socketpair` pins both newly installed endpoints during peer linking. Kernel
+  build and `make musl-check` pass after these changes. Remaining raw descriptor
+  borrowers are concentrated in socket syscalls, path-relative file syscalls,
+  vectored I/O, and fcntl. These still block enabling user threads; convert each
+  operation to an explicit object reference, including blocking continuations.
