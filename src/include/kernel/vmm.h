@@ -20,7 +20,8 @@ struct private_mapping {
 };
 
 struct address_space {
-	/* Mapping mutations and user-copy page lifetime; never taken by NMI. */
+	/* Mapping mutations and user-copy page lifetime; never taken by NMI.
+	 * Acquire before the lifecycle lock. Object lifetime belongs to caller. */
 	struct spinlock user_lock;
 	uint64_t root_physical;
 	uint64_t shm_next_address;

@@ -563,3 +563,19 @@ cross-compilation alone is not sufficient.
   still awaits user-thread creation. This replaces the earlier hypothesis
   that a maskable shootdown IPI would preclude an IRQ-safe per-space lock:
   the inspected implementation uses NMI and takes neither VMM lock there.
+- Extended that gate to public user-page map/unmap and shared-object APIs;
+  internal mapping transactions call their private implementations to avoid
+  recursive acquisition. Kernel-page operations retain their existing global
+  mapping lock and do not take a user-space gate. No device currently calls
+  the shared-object APIs directly, but exported callers now receive the same
+  page-lifetime guarantee. Fork cloning holds the source gate throughout
+  copying tables and mapping metadata. Both address-space destruction APIs
+  take the gate before the lifecycle lock, matching private mprotect's order;
+  destination cloning uses an unpublished space and its internal mapping API.
+  Callers must still own the address-space object itself. Exec must stop
+  peer contexts before replacing/releasing their group; same-group
+  multi-context fork/unmap/exec stress remains outstanding before clone.
+  Kernel build, `make musl-check` (10.3s), and `make musl-system-check`
+  (93.1s) pass. Next lifecycle fix: successful exec currently replaces only
+  the caller's group reference; it must drain/remove peer contexts from the
+  old group while preserving failed-exec behavior before clone is enabled.

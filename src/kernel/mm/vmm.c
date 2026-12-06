@@ -78,6 +78,8 @@ vmm_ap_heap_mapping_allowed(const struct address_space *space,
 	    virtual_address >= HEAP_BASE && virtual_address < HEAP_END;
 }
 
+static bool vmm_unmap_page_locked(struct address_space *space,
+	uint64_t virtual_address, uint64_t *physical_address);
 static int vmm_private_unmap_locked(struct address_space *space, uint64_t base,
 	uint64_t requested_size);
 static int vmm_private_protect_locked(struct address_space *space, uint64_t base,
@@ -367,8 +369,8 @@ sync_kernel_mapping(uint64_t virtual_address)
 	}
 }
 
-bool
-vmm_map_page(struct address_space *space, uint64_t virtual_address,
+static bool
+vmm_map_page_locked(struct address_space *space, uint64_t virtual_address,
 	uint64_t physical_address, unsigned int flags)
 {
 	bool kernel_mapping = (flags & VMM_USER) == 0;
@@ -473,11 +475,11 @@ map_shared_page(void *context, uint64_t virtual_address,
 	unsigned int leaf_index;
 	uint64_t mapped_physical;
 
-	if (!vmm_map_page(space, virtual_address, physical_address,
+	if (!vmm_map_page_locked(space, virtual_address, physical_address,
 	    VMM_USER | VMM_WRITE))
 		return false;
 	if (!user_leaf_entry(space, virtual_address, &leaf_table, &leaf_index)) {
-		if (!vmm_unmap_page(space, virtual_address, &mapped_physical) ||
+		if (!vmm_unmap_page_locked(space, virtual_address, &mapped_physical) ||
 		    mapped_physical != physical_address) {
 			klog("panic: shared page marking rollback failed\n");
 			kernel_halt();
@@ -485,7 +487,7 @@ map_shared_page(void *context, uint64_t virtual_address,
 		return false;
 	}
 	leaf_table[leaf_index] |= PTE_SHARED;
-	/* vmm_map_page has already invalidated this translation; invalidate again
+	/* vmm_map_page_locked has already invalidated this translation; invalidate again
 	 * after publishing the software ownership marker. */
 	__asm__ volatile ("invlpg (%0)" : : "r" ((void *)(uintptr_t)virtual_address)
 	    : "memory");
@@ -516,8 +518,8 @@ unmap_shared_page(void *context, uint64_t virtual_address,
 	return true;
 }
 
-bool
-vmm_map_shared_object(struct address_space *space, uint64_t base,
+static bool
+vmm_map_shared_object_locked(struct address_space *space, uint64_t base,
 	struct shm_object *object)
 {
 	uint64_t bytes;
@@ -557,8 +559,8 @@ vmm_map_shared_object(struct address_space *space, uint64_t base,
 	return false;
 }
 
-bool
-vmm_unmap_shared_object(struct address_space *space, uint64_t base)
+static bool
+vmm_unmap_shared_object_locked(struct address_space *space, uint64_t base)
 {
 	if (!initialized || !user_access_space_valid(space))
 		return false;
@@ -595,7 +597,7 @@ vmm_shm_create_locked(struct address_space *space, uint64_t size,
 	if ((uint64_t)page_count != bytes / PAGE_SIZE ||
 	    !shm_object_create(page_count, &object))
 		return -ENOMEM;
-	if (!vmm_map_shared_object(space, base, object)) {
+	if (!vmm_map_shared_object_locked(space, base, object)) {
 		if (!shm_object_release(object)) {
 			klog("panic: failed to release uncommitted shared object\n");
 			kernel_halt();
@@ -615,7 +617,7 @@ vmm_shm_detach_locked(struct address_space *space, uint64_t base)
 	    base < SHM_ARENA_START + PAGE_SIZE ||
 	    base >= SHM_ARENA_END - PAGE_SIZE ||
 	    (base & (PAGE_SIZE - 1)) != 0 ||
-	    !vmm_unmap_shared_object(space, base))
+	    !vmm_unmap_shared_object_locked(space, base))
 		return -EINVAL;
 	return 0;
 }
@@ -719,8 +721,8 @@ reclaim_empty_user_tables(struct address_space *space, uint64_t virtual_address)
 	return true;
 }
 
-bool
-vmm_unmap_page(struct address_space *space, uint64_t virtual_address,
+static bool
+vmm_unmap_page_locked(struct address_space *space, uint64_t virtual_address,
 	uint64_t *physical_address)
 {
 	bool kernel_mapping = virtual_address >= KERNEL_BASE;
@@ -872,7 +874,7 @@ vmm_private_map_locked(struct address_space *space, uint64_t size,
 				goto invariant_failure;
 			goto rollback;
 		}
-		if (!vmm_map_page(space, virtual_address, physical,
+		if (!vmm_map_page_locked(space, virtual_address, physical,
 		    VMM_USER | VMM_WRITE | VMM_PRIVATE)) {
 			if (!pmm_free_page(physical))
 				goto invariant_failure;
@@ -1615,12 +1617,16 @@ address_space_destroy(struct address_space *space)
 	uint64_t lock_flags;
 	bool result;
 
-	if (!vmm_mutation_allowed())
+	if (!vmm_mutation_allowed() || !initialized ||
+	    !user_access_space_valid(space))
 		return false;
+	struct spinlock *gate = &((struct address_space *)space)->user_lock;
+	uint64_t gate_flags = spinlock_lock_irqsave(gate);
 	lock_flags = spinlock_lock_irqsave(&address_space_lifecycle_lock);
 	result = address_space_destroy_locked(space);
 
 	spinlock_unlock_irqrestore(&address_space_lifecycle_lock, lock_flags);
+	spinlock_unlock_irqrestore(gate, gate_flags);
 	return result;
 }
 
@@ -1985,7 +1991,7 @@ clone_user_tables(const struct address_space *source, uint64_t table_physical,
 				(void)pmm_free_page(copy_physical);
 				return false;
 			}
-			if (!vmm_map_page(destination, virtual_address, copy_physical,
+			if (!vmm_map_page_locked(destination, virtual_address, copy_physical,
 			    flags)) {
 				(void)pmm_free_page(copy_physical);
 				return false;
@@ -2081,12 +2087,16 @@ address_space_destroy_with_pages(struct address_space *space)
 	uint64_t lock_flags;
 	bool result;
 
-	if (!vmm_mutation_allowed())
+	if (!vmm_mutation_allowed() || !initialized ||
+	    !user_access_space_valid(space))
 		return false;
+	struct spinlock *gate = &((struct address_space *)space)->user_lock;
+	uint64_t gate_flags = spinlock_lock_irqsave(gate);
 	lock_flags = spinlock_lock_irqsave(&address_space_lifecycle_lock);
 	result = address_space_destroy_with_pages_locked(space);
 
 	spinlock_unlock_irqrestore(&address_space_lifecycle_lock, lock_flags);
+	spinlock_unlock_irqrestore(gate, gate_flags);
 	return result;
 }
 
@@ -2258,12 +2268,16 @@ address_space_clone(const struct address_space *source,
 	uint64_t lock_flags;
 	bool result;
 
-	if (!vmm_mutation_allowed())
+	if (!vmm_mutation_allowed() || !initialized ||
+	    !user_access_space_valid(source))
 		return false;
+	struct spinlock *gate = &((struct address_space *)source)->user_lock;
+	uint64_t gate_flags = spinlock_lock_irqsave(gate);
 	lock_flags = spinlock_lock_irqsave(&address_space_lifecycle_lock);
 	result = address_space_clone_locked(source, destination);
 
 	spinlock_unlock_irqrestore(&address_space_lifecycle_lock, lock_flags);
+	spinlock_unlock_irqrestore(gate, gate_flags);
 	return result;
 }
 
@@ -2588,5 +2602,56 @@ vmm_validate_user_exec(const struct address_space *space,
 	uint64_t flags = spinlock_lock_irqsave(lock);
 	bool result = vmm_validate_user_exec_locked(space, address, length);
 	spinlock_unlock_irqrestore(lock, flags);
+	return result;
+}
+
+bool
+vmm_map_page(struct address_space *space, uint64_t virtual_address,
+	uint64_t physical_address, unsigned int flags)
+{
+	if ((flags & VMM_USER) == 0)
+		return vmm_map_page_locked(space, virtual_address, physical_address, flags);
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	uint64_t flags_saved = spinlock_lock_irqsave(&space->user_lock);
+	bool result = vmm_map_page_locked(space, virtual_address, physical_address, flags);
+	spinlock_unlock_irqrestore(&space->user_lock, flags_saved);
+	return result;
+}
+
+bool
+vmm_unmap_page(struct address_space *space, uint64_t virtual_address,
+	uint64_t *physical_address)
+{
+	if (virtual_address >= KERNEL_BASE)
+		return vmm_unmap_page_locked(space, virtual_address, physical_address);
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	uint64_t flags_saved = spinlock_lock_irqsave(&space->user_lock);
+	bool result = vmm_unmap_page_locked(space, virtual_address, physical_address);
+	spinlock_unlock_irqrestore(&space->user_lock, flags_saved);
+	return result;
+}
+
+bool
+vmm_map_shared_object(struct address_space *space, uint64_t base,
+	struct shm_object *object)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	uint64_t flags_saved = spinlock_lock_irqsave(&space->user_lock);
+	bool result = vmm_map_shared_object_locked(space, base, object);
+	spinlock_unlock_irqrestore(&space->user_lock, flags_saved);
+	return result;
+}
+
+bool
+vmm_unmap_shared_object(struct address_space *space, uint64_t base)
+{
+	if (!initialized || !user_access_space_valid(space))
+		return false;
+	uint64_t flags_saved = spinlock_lock_irqsave(&space->user_lock);
+	bool result = vmm_unmap_shared_object_locked(space, base);
+	spinlock_unlock_irqrestore(&space->user_lock, flags_saved);
 	return result;
 }
