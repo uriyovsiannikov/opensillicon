@@ -353,7 +353,7 @@ syscall_pipe_writev(struct interrupt_frame *frame, struct fd_object *object,
 	}
 	int result = pipe_write_try(object, buffer, (size_t)total, &amount);
 	if (result == -EAGAIN && !fd_object_nonblocking(object))
-		return process_block_local_on_channel(frame, pipe_wait_channel(object, PIPE_WRITE_WAIT));
+		return process_block_local_on_channel(frame, fd_readiness_wait_channel());
 	if (result != 0)
 		syscall_error(frame, errno_from_kernel(result));
 	else
@@ -368,7 +368,8 @@ syscall_writev(struct interrupt_frame *frame)
 	struct os_credentials credentials;
 	char buffer[SYSCALL_IOV_CHUNK];
 	struct fd_table *table = current_fd_table();
-	struct fd_object *object = fd_object_for_descriptor(table, frame->rdi);
+	struct fd_object *object = fd_object_acquire(table, frame->rdi);
+	struct interrupt_frame *result_frame = frame;
 	uint64_t count = io_vector_count(frame);
 	uint64_t total = 0;
 	uint64_t written = 0;
@@ -378,21 +379,23 @@ syscall_writev(struct interrupt_frame *frame)
 	if (object == NULL || object->operations == NULL ||
 	    object->operations->write == NULL) {
 		syscall_error(frame, 9);
-		return frame;
+		goto done;
 	}
 	if (!process_current_credentials(&credentials)) {
 		syscall_error(frame, ESRCH);
-		return frame;
+		goto done;
 	}
 	result = load_iovecs(frame, vectors, &total);
 	if (result == 0)
 		result = validate_iovec_buffers(vectors, count, false);
 	if (result != 0) {
 		syscall_error(frame, errno_from_kernel(result));
-		return frame;
+		goto done;
 	}
-	if (pipe_is_write_endpoint(object) && total <= PIPE_CAPACITY)
-		return syscall_pipe_writev(frame, object, vectors, count, total);
+	if (pipe_is_write_endpoint(object) && total <= PIPE_CAPACITY) {
+		result_frame = syscall_pipe_writev(frame, object, vectors, count, total);
+		goto done;
+	}
 	for (i = 0; i < count; i++) {
 		uint64_t offset = 0;
 
@@ -407,7 +410,7 @@ syscall_writev(struct interrupt_frame *frame)
 				if (written != 0)
 					goto partial;
 				syscall_error(frame, EFAULT);
-				return frame;
+				goto done;
 			}
 			if (pipe_is_write_endpoint(object)) {
 				result = pipe_write_try(object, buffer, chunk, &amount);
@@ -416,10 +419,11 @@ syscall_writev(struct interrupt_frame *frame)
 						goto partial;
 					if (fd_object_nonblocking(object)) {
 						syscall_error(frame, EAGAIN);
-						return frame;
+						goto done;
 					}
-					return process_block_local_on_channel(frame,
-					    pipe_wait_channel(object, PIPE_WRITE_WAIT));
+					result_frame = process_block_local_on_channel(frame,
+					    fd_readiness_wait_channel());
+					goto done;
 				}
 			} else {
 				result = fd_write_as(table, frame->rdi, buffer, chunk,
@@ -431,19 +435,18 @@ syscall_writev(struct interrupt_frame *frame)
 						goto partial;
 					if (fd_object_nonblocking(object)) {
 						syscall_error(frame, EAGAIN);
-						return frame;
+						goto done;
 					}
-					return process_block_on_channel(frame,
-					    unix_socket_is_object(object) ?
-					    unix_socket_wait_channel(object, false) :
+					result_frame = process_block_on_channel(frame,
 					    fd_readiness_wait_channel());
+					goto done;
 				}
 			}
 			if (result != 0) {
 				if (written != 0)
 					goto partial;
 				syscall_error(frame, errno_from_kernel(result));
-				return frame;
+				goto done;
 			}
 			written += amount;
 			offset += amount;
@@ -454,7 +457,9 @@ syscall_writev(struct interrupt_frame *frame)
 partial:
 	(void)total;
 	frame->rax = written;
-	return frame;
+done:
+	fd_object_put(object);
+	return result_frame;
 }
 
 static bool
@@ -470,7 +475,8 @@ syscall_readv(struct interrupt_frame *frame)
 	struct os_iovec vectors[OS_IOV_MAX];
 	char buffer[SYSCALL_IOV_CHUNK];
 	struct fd_table *table = current_fd_table();
-	struct fd_object *object = fd_object_for_descriptor(table, frame->rdi);
+	struct fd_object *object = fd_object_acquire(table, frame->rdi);
+	struct interrupt_frame *result_frame = frame;
 	uint64_t count = io_vector_count(frame);
 	uint64_t total = 0;
 	uint64_t received = 0;
@@ -480,14 +486,14 @@ syscall_readv(struct interrupt_frame *frame)
 	if (object == NULL || object->operations == NULL ||
 	    object->operations->read == NULL) {
 		syscall_error(frame, 9);
-		return frame;
+		goto done;
 	}
 	result = load_iovecs(frame, vectors, &total);
 	if (result == 0)
 		result = validate_iovec_buffers(vectors, count, true);
 	if (result != 0) {
 		syscall_error(frame, errno_from_kernel(result));
-		return frame;
+		goto done;
 	}
 	for (i = 0; i < count; i++) {
 		uint64_t offset = 0;
@@ -513,10 +519,11 @@ syscall_readv(struct interrupt_frame *frame)
 						goto partial;
 					if (fd_object_nonblocking(object)) {
 						syscall_error(frame, EAGAIN);
-						return frame;
+						goto done;
 					}
-					return process_block_local_on_channel(frame,
-					    pipe_wait_channel(object, PIPE_READ_WAIT));
+					result_frame = process_block_local_on_channel(frame,
+					    fd_readiness_wait_channel());
+					goto done;
 				}
 			} else {
 				result = fd_read(table, frame->rdi, buffer, chunk,
@@ -528,19 +535,18 @@ syscall_readv(struct interrupt_frame *frame)
 						goto partial;
 					if (fd_object_nonblocking(object)) {
 						syscall_error(frame, EAGAIN);
-						return frame;
+						goto done;
 					}
-					return process_block_on_channel(frame,
-					    unix_socket_is_object(object) ?
-					    unix_socket_wait_channel(object, true) :
+					result_frame = process_block_on_channel(frame,
 					    fd_readiness_wait_channel());
+					goto done;
 				}
 			}
 			if (result != 0) {
 				if (received != 0)
 					goto partial;
 				syscall_error(frame, errno_from_kernel(result));
-				return frame;
+				goto done;
 			}
 			if (!pipe_is_read_endpoint(object) && amount != 0 && !vmm_copy_to_user(
 			    vmm_active_address_space(), vectors[i].base + offset,
@@ -550,7 +556,7 @@ syscall_readv(struct interrupt_frame *frame)
 				if (received != 0)
 					goto partial;
 				syscall_error(frame, EFAULT);
-				return frame;
+				goto done;
 			}
 			received += amount;
 			offset += amount;
@@ -561,7 +567,9 @@ syscall_readv(struct interrupt_frame *frame)
 partial:
 	(void)total;
 	frame->rax = received;
-	return frame;
+done:
+	fd_object_put(object);
+	return result_frame;
 }
 
 bool
@@ -674,10 +682,11 @@ syscall_io_bsp(struct interrupt_frame *frame)
 		break;
 	case SYSCALL_FCNTL:
 		{
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			switch (frame->rsi) {
@@ -724,6 +733,7 @@ syscall_io_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, EOPNOTSUPP);
 				break;
 			}
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_DUP3:
