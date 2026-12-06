@@ -664,3 +664,21 @@ cross-compilation alone is not sufficient.
   directory with FONTCONFIG_STATIC_OK. Archive inspection confirms 28 object
   members and no nested dependency archives; the smoke ELF has no interpreter.
   All runtime checks use the target-built libraries and the packaged font.
+- Added static libXrender 0.9.12 (archive SHA-256
+  b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97,
+  https://xorg.freedesktop.org/archive/individual/lib/libXrender-0.9.12.tar.xz)
+  and Cairo 1.18.4. Cairo enables image, Xlib/XRender, XCB, PNG, FreeType,
+  Fontconfig and GObject support, with static archives and utilities staged
+  separately from the legacy X11 applications. A library-only X11 build mode
+  reuses existing client-library recipes and their build-directory lock.
+  GLib/Cairo now share `meson_cross.py`; both C/C++ use target-only compiler
+  flags and pkg-config includes private static dependencies, including Expat.
+  The existing zlib subset gained unmodified compress.c/uncompr.c from its
+  pinned v1.3.2 archive, verified byte-for-byte, to link Cairo script utilities.
+  `make cairo-system-check` passes (23.9s) in OpenSillicon: zlib helper round
+  trip, exact image pixels, actual Liberation Sans glyph rendering, PNG
+  writing and decoding. The smoke ELF has no interpreter. Xlib/XRender/XCB
+  are confirmed compiled/linked, not yet exercised against the X server by
+  this offscreen test; graphical window/surface checks remain required.
+  The GLib guest smoke also passes again after moving its cross configuration
+  to the shared generator, retaining GLIB_STATIC_OK.

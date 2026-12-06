@@ -124,7 +124,7 @@ GLIB_READY := $(BUILD_DIR)/glib/.ready
 .PHONY: glib
 glib: $(GLIB_READY)
 
-$(GLIB_READY): src/tools/builders/build_glib.sh src/tools/builders/build_helpers.sh \
+$(GLIB_READY): src/tools/builders/build_glib.sh src/tools/builders/meson_cross.py src/tools/builders/build_helpers.sh \
 		$(LIBC_ARCHIVE) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) src/mk/common.mk
 	sh src/tools/builders/build_glib.sh
 
@@ -278,6 +278,66 @@ fontconfig-system-check: fontconfig-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library fontconfig
 
+$(X11_PREFIX)/lib/libX11.a: $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) src/tools/builders/build_x11_apps.sh
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH sh src/tools/builders/build_x11_apps.sh libraries
+XRENDER_ARCHIVE := $(BUILD_DIR)/xrender/lib/libXrender.a
+$(XRENDER_ARCHIVE): src/tools/builders/build_xrender.sh $(LIBC_ARCHIVE) $(X11_PREFIX)/lib/libX11.a
+	sh src/tools/builders/build_xrender.sh
+CAIRO_LIBS := $(BUILD_DIR)/cairo/stage/usr/lib/libcairo.a $(FONTCONFIG_ARCHIVE) $(EXPAT_ARCHIVE) \
+ $(PIXMAN_ARCHIVE) $(XRENDER_ARCHIVE) $(X11_PREFIX)/lib/libfreetype.a $(X11_PREFIX)/lib/libpng16.a \
+ $(X11_PREFIX)/lib/libX11.a $(X11_PREFIX)/lib/libXext.a $(X11_PREFIX)/lib/libxcb.a \
+ $(X11_PREFIX)/lib/libxcb-render.a $(X11_PREFIX)/lib/libxcb-shm.a $(X11_PREFIX)/lib/libXau.a $(LIBZ_ARCHIVE)
+CAIRO_READY := $(BUILD_DIR)/cairo/.ready
+.PHONY: cairo
+cairo: $(CAIRO_READY)
+
+$(CAIRO_READY): src/tools/builders/build_cairo.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) $(GLIB_READY) $(FONTCONFIG_ARCHIVE) $(PIXMAN_ARCHIVE) $(XRENDER_ARCHIVE) src/tools/builders/meson_cross.py src/mk/common.mk
+	sh src/tools/builders/build_cairo.sh
+
+CAIRO_SMOKE := $(BUILD_DIR)/cairo/cairo-smoke.elf
+CAIRO_SMOKE_STAGE := $(BUILD_DIR)/cairo/smoke-stage
+CAIRO_SMOKE_PKG := src/tools/pkg/repo/_pkges/cairo-smoke-1.18.4.spkg
+$(BUILD_DIR)/cairo/cairo-smoke.o: src/user/tests/cairo-smoke.c \
+		$(CAIRO_READY) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/cairo/stage/usr/include/cairo -Isrc/build/fontconfig/stage/usr/include -Isrc/tools/pkg/repo/_src/twm/deps/libz -c $< -o $@
+
+$(CAIRO_SMOKE): $(BUILD_DIR)/cairo/cairo-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(CAIRO_READY) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/cairo/cairo-smoke.o -Wl,--start-group \
+		$(CAIRO_LIBS) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: cairo-smoke cairo-smoke-package
+cairo-smoke: $(CAIRO_SMOKE)
+cairo-smoke-package: $(CAIRO_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(CAIRO_SMOKE_STAGE)
+	mkdir -p $(CAIRO_SMOKE_STAGE)/usr/bin
+	cp $(CAIRO_SMOKE) $(CAIRO_SMOKE_STAGE)/usr/bin/cairo-smoke
+	mkdir -p $(CAIRO_SMOKE_STAGE)/usr/share/cairo-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		$(CAIRO_SMOKE_STAGE)/usr/share/cairo-smoke/
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt $(CAIRO_SMOKE_STAGE)/usr/share/cairo-smoke/
+	cp src/build/cairo/source/COPYING $(CAIRO_SMOKE_STAGE)/usr/share/cairo-smoke/Cairo-COPYING
+	cp src/build/cairo/source/COPYING-LGPL-2.1 src/build/cairo/source/COPYING-MPL-1.1 $(CAIRO_SMOKE_STAGE)/usr/share/cairo-smoke/
+	$(BUILD_DIR)/pkg/pkg-build cairo-smoke 1.18.4 $(CAIRO_SMOKE_STAGE) \
+		$(CAIRO_SMOKE_PKG) 'CAIRO static guest smoke test'
+
+.PHONY: cairo-system-check
+cairo-system-check: cairo-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/cairo-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/cairo-test-tls/server.key \
+		-out $(BUILD_DIR)/cairo-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/cairo-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library cairo
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
@@ -369,7 +429,7 @@ $(BUILD_DIR)/doom/doom: $(DOOM_OBJECTS) $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE)
 	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(DOOM_OBJECTS) \
 		-Wl,--start-group $(LIBC_ARCHIVE) $(X11_DOOM_LIBS) -lgcc -Wl,--end-group -o $@
 
-LIBZ_SOURCES := gzlib gzread gzclose adler32 crc32 deflate trees inflate inffast inftrees zutil
+LIBZ_SOURCES := gzlib gzread gzclose compress uncompr adler32 crc32 deflate trees inflate inffast inftrees zutil
 LIBZ_OBJECTS := $(addprefix $(LIBZ_BUILD_DIR)/,$(addsuffix .o,$(LIBZ_SOURCES)))
 
 $(LIBZ_BUILD_DIR):

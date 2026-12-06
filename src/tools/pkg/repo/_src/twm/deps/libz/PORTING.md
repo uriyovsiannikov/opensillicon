@@ -17,6 +17,10 @@ runtime. The core now also includes deflate and its trees. The read-only `gzopen
 is unavailable. The added gz source files come from the same verified archive.
 Previously, libXfont's configure check was adapted to the smaller subset.
 
+The upstream `compress.c` and `uncompr.c` helpers are also built for Cairo's
+static utilities. Both were compared byte-for-byte with the same pinned
+v1.3.2 archive above. Gzip file writing remains outside this subset.
+
 The selected upstream source files are kept unmodified. `zconf.h` is the
 upstream release configuration header; the target compiler and libc headers
 provide the platform types and limits.

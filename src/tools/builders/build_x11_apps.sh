@@ -3,6 +3,11 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 . "$root/src/tools/builders/build_helpers.sh"
+if [ "${1:-full}" = libraries ]; then
+    mkdir -p "$root/src/build/x11"
+    exec 9>"$root/src/build/x11/.build.lock"
+    flock 9
+fi
 prefix="$root/src/build/x11/prefix"
 host_cc=${CC:-gcc}
 build_triplet=$(sh "$root/src/tools/pkg/repo/_src/twm/deps/libX11/config.guess")
@@ -116,6 +121,10 @@ install -D -m 644 "$root/src/tools/pkg/repo/_src/twm/deps/libXpm/include/X11/xpm
 
 build_autotools libXaw
 ln -sf libXaw7.a "$prefix/lib/libXaw.a"
+
+if [ "${1:-full}" = libraries ]; then
+    exit 0
+fi
 
 # twm's Meson port links the same static libraries and the freestanding CRT.
 if [ -f "$root/src/build/x11/twm/build.ninja" ]; then
