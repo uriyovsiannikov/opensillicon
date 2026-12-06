@@ -84,6 +84,7 @@ struct process_group {
 	uint8_t exit_status;
 	uint8_t exit_signal;
 	bool exited;
+	bool terminating;
 	uint64_t real_timer_deadline;
 	uint64_t real_timer_interval;
 	struct address_space *address_space;
@@ -518,6 +519,7 @@ process_group_create(struct address_space *address_space,
 	group->exit_status = 0;
 	group->exit_signal = 0;
 	group->exited = false;
+	group->terminating = false;
 	group->address_space = address_space;
 	group->loaded_image = loaded_image;
 	fd_table_init_empty(&group->descriptors);
@@ -670,7 +672,10 @@ process_ap_run_assignment(void)
 		kernel_halt();
 	}
 	current_process = NULL;
-	bool local = process->ap_stop_reason == PROCESS_SLICE_TIMER;
+	/* A group exit must collect every assigned context before tearing down
+	 * shared resources. Publish COMPLETE only after leaving its CR3/stack. */
+	bool local = process->ap_stop_reason == PROCESS_SLICE_TIMER &&
+	    !__atomic_load_n(&process->group->terminating, __ATOMIC_ACQUIRE);
 	/* No process access after this release: another CPU may reclaim it. */
 	__atomic_store_n(&slot->state,
 	    local ? SMP_USER_SLOT_RUNNABLE : SMP_USER_SLOT_COMPLETE, __ATOMIC_RELEASE);
@@ -2696,6 +2701,53 @@ process_thread_exit(struct interrupt_frame *frame, uint64_t status)
 	return schedule_from(process);
 }
 
+static void
+process_stop_group_peers(struct process *caller)
+{
+	struct process_group *group = caller->group;
+	__atomic_store_n(&group->terminating, true, __ATOMIC_RELEASE);
+	/* RUNNING is BSP-owned assignment state, retained even while a slot
+	 * migrates between APs. Only collection clears it after AP publication.
+	 * Do not infer quiescence from a transiently empty source queue slot. */
+	for (;;) {
+		bool assigned = false;
+		(void)collect_ap_processes();
+		struct process *peer = process_head;
+		if (peer != NULL) {
+			do {
+				if (peer != caller && peer->group == group &&
+				    peer->state == PROCESS_RUNNING)
+					assigned = true;
+				peer = peer->next;
+			} while (peer != process_head);
+		}
+		if (!assigned)
+			break;
+		/* AP timer slices eventually publish COMPLETE. Service interrupts
+		 * while waiting, including TLB shootdown requests from local calls.
+		 * Kernel-mode timer/IPI handlers cannot schedule this caller away. */
+		__asm__ volatile ("sti; hlt; cli" : : : "memory");
+	}
+	struct process *peer = process_head;
+	if (peer == NULL)
+		return;
+	do {
+		if (peer != caller && peer->group == group) {
+			process_clear_tid(peer);
+			peer->state = PROCESS_ZOMBIE;
+			peer->blocked_channel = NULL;
+			peer->block_reason = PROCESS_BLOCK_NONE;
+			peer->wake_tick = 0;
+			peer->waiting_for = 0;
+			peer->local_syscall_pending = false;
+			peer->retry_pending = false;
+			peer->retry_in_progress = false;
+			peer->resume_on_bsp = false;
+		}
+		peer = peer->next;
+	} while (peer != process_head);
+}
+
 struct interrupt_frame *
 process_exit(struct interrupt_frame *frame, uint64_t status)
 {
@@ -2712,6 +2764,7 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 		process->requested_exit_status = status & 0xffU;
 		process_ap_stop(frame, PROCESS_SLICE_EXIT);
 	}
+	process_stop_group_peers(process);
 	process_clear_tid(process);
 	group = process->group;
 	parent = group->parent;

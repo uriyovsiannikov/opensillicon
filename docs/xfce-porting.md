@@ -336,9 +336,9 @@ cross-compilation alone is not sufficient.
   group references still have one holder. `process->id` identifies an execution
   context (and is exposed as TID); `group->pid` is used for process APIs.
   Parent-group links and exit status have moved to the group, and waitpid
-  locates/reaps by group PID. A thread design still needs process-wide exit
-  fan-out and descriptor teardown only after all
-  contexts exit. The native ABI now distinguishes `exit` and `exit_group`;
+  locates/reaps by group PID. Group-exit fan-out and descriptor teardown after
+  peer quiescence are now implemented but await multi-context verification.
+  The native ABI now distinguishes `exit` and `exit_group`;
   with one context, thread exit terminates the group, while a non-final context
   is marked exited separately. `exit_group` currently terminates the sole
   supported context because `__clone` remains explicitly disabled.
@@ -359,8 +359,8 @@ cross-compilation alone is not sufficient.
   wakeup) uses the process-group PID. TID and PID currently have the same
   numeric value because user thread creation is still disabled. The musl guest
   check now verifies `gettid()==getpid()` for init and after `fork`;
-  `make musl-check` passes. Clear-TID registration, per-thread join/reap, and
-  process-wide descriptor teardown semantics are still open.
+  `make musl-check` passes. Clear-TID registration is now implemented;
+  per-thread join/reap and multi-context teardown verification remain open.
 - Signal state is now split along its process/thread ownership boundary: action
   dispositions and process-directed pending bits are stored in the process
   group and protected by the existing signal lock, while thread-directed
@@ -532,3 +532,17 @@ cross-compilation alone is not sufficient.
   `make musl-check` passes (21.3 seconds), including the eight mapped-stack
   exits, and `make musl-system-check` passes (93.0 seconds) after rebuilding
   native userspace with the new libc.
+- Group-exit teardown now publishes a terminating flag and drains assigned
+  peer contexts before closing shared descriptors. AP timer returns publish
+  COMPLETE rather than RUNNABLE for terminating groups, after leaving the
+  user address space and kernel stack. The BSP waits using interruptible
+  halt with no spin lock held, collects completions, then clears peer TIDs
+  and marks all peer contexts zombie before normal parent notification.
+  Assignment state, not a queue-slot snapshot, determines quiescence, so AP
+  work stealing cannot hide a migrating peer. Timer/IPI kernel-mode handlers
+  do not schedule away the teardown caller during this wait. Kernel build
+  and `make musl-check` pass (9.0s). This implements the group-exit fan-out
+  prerequisite in code; actual same-group multi-context drain, clear-TID wake
+  and teardown races still need clone-enabled guest stress before claiming
+  the thread lifecycle milestone. No user-thread creation is enabled yet.
+  `make musl-system-check` also passes (93.0 seconds).
