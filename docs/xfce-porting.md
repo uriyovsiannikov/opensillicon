@@ -183,15 +183,18 @@ cross-compilation alone is not sufficient.
 
 ## Current status
 
-- Milestone 1: partially recorded. `make -j2` passed as an up-to-date build;
-  live ISO exists. `make musl-system-check` currently fails because its QEMU
-  runner uses a missing firmware path and never reaches the guest. The current
-  graphical baseline and system-check have not yet been revalidated after
-  fixing the harness.
+- Milestone 1: baseline command-line check now passes. `make -j2` passed as an
+  up-to-date build. The first `make musl-system-check` run confirmed the
+  hard-coded firmware path prevented boot. After changing the runner to use
+  the exported `OVMF_CODE` as a read-only pflash image, it booted the live ISO
+  and all scripted shell, filesystem, networking, package, process-list and
+  syscall checks passed (92 seconds). A current graphical TinyX smoke test is
+  still outstanding.
 - Milestone 2: initial plan drafted; source inspection of every XFCE 4.20.0
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
-- First implementation action: correct the system-check firmware invocation,
-  then establish a passing baseline and design the kernel thread model from
-  actual process/VMM/scheduler ownership paths.
+- First implementation action completed: system-check now shares firmware
+  discovery with the Makefile and boots using pflash. Next: capture a current
+  graphical baseline, then design the kernel thread model from actual
+  process/VMM/scheduler ownership paths.
