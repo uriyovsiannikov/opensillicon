@@ -66,6 +66,15 @@ struct process_signal_context {
 _Static_assert(_Alignof(struct process_signal_context) >= 16,
  "signal FXSAVE state must remain aligned in nested contexts");
 
+/* Address-space lifetime belongs to a process group, while each process
+ * remains one scheduler execution context. Traditional fork creates a new
+ * group; future CLONE_VM threads can retain the caller's group. */
+struct process_group {
+	uint32_t references;
+	struct address_space *address_space;
+	struct elf_loaded_image *loaded_image;
+};
+
 struct process {
 	uint64_t id;
 	char name[OS_PROCESS_NAME_SIZE];
@@ -96,8 +105,7 @@ struct process {
 	struct process *parent;
 	struct process *previous;
 	struct process *next;
-	struct address_space *address_space;
-	struct elf_loaded_image *loaded_image;
+	struct process_group *group;
 	struct process_tls_metadata tls;
 	void *kernel_stack;
 	struct interrupt_frame *saved_frame;
@@ -230,7 +238,7 @@ process_set_interrupted_result(struct process *process)
 			remaining.tv_sec = 0;
 			remaining.tv_nsec = 0;
 		}
-		if (!vmm_copy_to_user(process->address_space,
+		if (!vmm_copy_to_user(process->group->address_space,
 		    process->nanosleep_remaining_address, &remaining,
 		    sizeof(remaining)))
 			process->saved_frame->rax = EFAULT;
@@ -409,7 +417,7 @@ process_set_fs_base(uint64_t base)
 	if (base < PROCESS_USER_BASE || base >= PROCESS_USER_END ||
 	    (base & (sizeof(uint64_t) - 1)) != 0)
 		return EINVAL;
-	if (!vmm_validate_user_write(current_process->address_space, base,
+	if (!vmm_validate_user_write(current_process->group->address_space, base,
 	    sizeof(uint64_t)))
 		return EFAULT;
 	current_process->user_fs_base = base;
@@ -466,19 +474,57 @@ release_loaded_image(struct elf_loaded_image *image)
 	}
 }
 
+static struct process_group *
+process_group_create(struct address_space *address_space,
+	struct elf_loaded_image *loaded_image)
+{
+	struct process_group *group;
+
+	if (address_space == NULL || (loaded_image != NULL &&
+	    address_space != &loaded_image->address_space))
+		return NULL;
+	group = kheap_alloc(sizeof(*group));
+	if (group == NULL)
+		return NULL;
+	group->references = 1;
+	group->address_space = address_space;
+	group->loaded_image = loaded_image;
+	return group;
+}
+
+static void
+process_group_release(struct process_group *group)
+{
+	uint32_t previous;
+
+	if (group == NULL)
+		return;
+	previous = __atomic_fetch_sub(&group->references, 1, __ATOMIC_ACQ_REL);
+	if (previous == 0) {
+		klog("panic: process group reference underflow\n");
+		kernel_halt();
+	}
+	if (previous != 1)
+		return;
+	__atomic_thread_fence(__ATOMIC_ACQUIRE);
+	if (group->loaded_image != NULL) {
+		release_loaded_image(group->loaded_image);
+	} else if (!address_space_destroy_with_pages(group->address_space) ||
+	    !kheap_free(group->address_space)) {
+		klog("panic: failed to release process group address space\n");
+		kernel_halt();
+	}
+	if (!kheap_free(group)) {
+		klog("panic: failed to release process group\n");
+		kernel_halt();
+	}
+}
+
 static void
 release_process(struct process *process)
 {
 	fd_table_destroy(&process->descriptors);
-	if (process->loaded_image != NULL) {
-		release_loaded_image(process->loaded_image);
-	} else if (process->address_space != NULL) {
-		if (!address_space_destroy_with_pages(process->address_space) ||
-		    !kheap_free(process->address_space)) {
-			klog("panic: failed to release process address space\n");
-			kernel_halt();
-		}
-	}
+	process_group_release(process->group);
 	if (!kheap_free(process->kernel_stack) || !kheap_free(process)) {
 		klog("panic: failed to release process resources\n");
 		kernel_halt();
@@ -578,7 +624,7 @@ process_ap_run_assignment(void)
 
 	__asm__ volatile ("cli" : : : "memory");
 	current_process = process;
-	if (!address_space_activate(process->address_space)) {
+	if (!address_space_activate(process->group->address_space)) {
 		klog("panic: AP cannot load process address space\n");
 		kernel_halt();
 	}
@@ -828,7 +874,7 @@ schedule_from(struct process *after)
 	current_process = next;
 	current_process->state = PROCESS_RUNNING;
 	if (current_process->saved_frame == NULL ||
-	    !address_space_activate(current_process->address_space)) {
+	    !address_space_activate(current_process->group->address_space)) {
 		klog("panic: invalid process context\n");
 		kernel_halt();
 	}
@@ -1428,12 +1474,12 @@ process_sigaction(struct interrupt_frame *frame, unsigned int signo,
 		*error = EINVAL;
 		return frame;
 	}
-	if (old_address != 0 && !vmm_validate_user_write(process->address_space,
+	if (old_address != 0 && !vmm_validate_user_write(process->group->address_space,
 	    old_address, sizeof(struct os_signal_action))) {
 		*error = EFAULT;
 		return frame;
 	}
-	if (new_address != 0 && !vmm_copy_from_user(process->address_space,
+	if (new_address != 0 && !vmm_copy_from_user(process->group->address_space,
 	    &new_action, new_address, sizeof(struct os_signal_action))) {
 		*error = EFAULT;
 		return frame;
@@ -1448,10 +1494,10 @@ process_sigaction(struct interrupt_frame *frame, unsigned int signo,
 		return frame;
 	}
 	if (new_address != 0 && new_action.handler > OS_SIGNAL_IGNORE &&
-	    (!vmm_validate_user_exec(process->address_space, new_action.handler, 1) ||
-	    !vmm_validate_user_exec(process->address_space, new_action.restorer,
+	    (!vmm_validate_user_exec(process->group->address_space, new_action.handler, 1) ||
+	    !vmm_validate_user_exec(process->group->address_space, new_action.restorer,
 	    sizeof(restorer_bytes)) ||
-	    !vmm_copy_from_user(process->address_space, actual_restorer,
+	    !vmm_copy_from_user(process->group->address_space, actual_restorer,
 	    new_action.restorer, sizeof(actual_restorer)))) {
 		*error = EINVAL;
 		return frame;
@@ -1466,7 +1512,7 @@ process_sigaction(struct interrupt_frame *frame, unsigned int signo,
 	}
 	uint64_t flags = spinlock_lock_irqsave(&signal_lock);
 	old_action = process->signals.actions[signo];
-	if (old_address != 0 && !vmm_copy_to_user(process->address_space,
+	if (old_address != 0 && !vmm_copy_to_user(process->group->address_space,
 	    old_address, &old_action, sizeof(struct os_signal_action))) {
 		spinlock_unlock_irqrestore(&signal_lock, flags);
 		*error = EFAULT;
@@ -1549,13 +1595,13 @@ process_prepare_user_return(struct interrupt_frame *frame)
 				frame = process_terminate_fault(frame);
 				continue;
 			}
-			if (!vmm_validate_user_write(current_process->address_space,
+			if (!vmm_validate_user_write(current_process->group->address_space,
 			    new_stack, (size_t)(old_stack - new_stack)) ||
-			    !vmm_validate_user_exec(current_process->address_space,
+			    !vmm_validate_user_exec(current_process->group->address_space,
 			    action.handler, 1) ||
-			    !vmm_validate_user_exec(current_process->address_space,
+			    !vmm_validate_user_exec(current_process->group->address_space,
 			    action.restorer, sizeof(restorer_bytes)) ||
-			    !vmm_copy_from_user(current_process->address_space,
+			    !vmm_copy_from_user(current_process->group->address_space,
 			    actual_restorer, action.restorer, sizeof(actual_restorer))) {
 				frame = process_terminate_fault(frame);
 				continue;
@@ -1565,7 +1611,7 @@ process_prepare_user_return(struct interrupt_frame *frame)
 					break;
 			}
 			if (i != sizeof(restorer_bytes) ||
-			    !vmm_copy_to_user(current_process->address_space, new_stack,
+			    !vmm_copy_to_user(current_process->group->address_space, new_stack,
 			    &return_address, sizeof(return_address))) {
 				frame = process_terminate_fault(frame);
 				continue;
@@ -1618,9 +1664,9 @@ process_sigreturn(struct interrupt_frame *frame, uint64_t *error)
 	    frame->rax != SYSCALL_SIGRETURN ||
 	    frame->rip != context->restorer + 7 ||
 	    frame->user_rsp != context->handler_stack + 8 ||
-	    !vmm_validate_user_exec(process->address_space,
+	    !vmm_validate_user_exec(process->group->address_space,
 	    context->restorer, sizeof(restorer_bytes)) ||
-	    !vmm_copy_from_user(process->address_space, actual_restorer,
+	    !vmm_copy_from_user(process->group->address_space, actual_restorer,
 	    context->restorer, sizeof(actual_restorer)))
 		return process_terminate_fault(frame);
 	for (i = 0; i < sizeof(restorer_bytes); i++) {
@@ -1649,6 +1695,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	bool startup_stack, const char *name)
 {
 	struct process *root;
+	struct elf_loaded_image *loaded_image;
 	uint64_t status;
 
 	if (!process_table_owned_here() || !initialized || process_head != NULL ||
@@ -1657,14 +1704,22 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root = kheap_alloc(sizeof(*root));
 	if (root == NULL)
 		return UINT64_MAX;
-	root->loaded_image = kheap_alloc(sizeof(*root->loaded_image));
+	loaded_image = kheap_alloc(sizeof(*loaded_image));
 	root->kernel_stack = kheap_alloc(PROCESS_KERNEL_STACK_SIZE);
-	if (root->loaded_image == NULL || root->kernel_stack == NULL ||
-	    !elf_image_load(image, image_size, root->loaded_image)) {
-		if (root->loaded_image != NULL)
-			(void)kheap_free(root->loaded_image);
+	if (loaded_image == NULL || root->kernel_stack == NULL ||
+	    !elf_image_load(image, image_size, loaded_image)) {
+		if (loaded_image != NULL)
+			(void)kheap_free(loaded_image);
 		if (root->kernel_stack != NULL)
 			(void)kheap_free(root->kernel_stack);
+		(void)kheap_free(root);
+		return UINT64_MAX;
+	}
+	root->group = process_group_create(&loaded_image->address_space,
+	    loaded_image);
+	if (root->group == NULL) {
+		release_loaded_image(loaded_image);
+		(void)kheap_free(root->kernel_stack);
 		(void)kheap_free(root);
 		return UINT64_MAX;
 	}
@@ -1696,8 +1751,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->parent = NULL;
 	root->current_directory[0] = '/';
 	root->current_directory[1] = '\0';
-	root->address_space = &root->loaded_image->address_space;
-	root->tls = process_tls_from_plan(&root->loaded_image->plan);
+	root->tls = process_tls_from_plan(&root->group->loaded_image->plan);
 	root->saved_frame = NULL;
 	os_signal_state_init(&root->signals);
 	root->signal_depth = 0;
@@ -1706,20 +1760,20 @@ process_run_elf_internal(const void *image, size_t image_size,
 	arch_fpu_init_process_state(root->fpu_state);
 	fd_table_init_standard(&root->descriptors);
 
-	if (!map_process_stack(root->loaded_image, startup_stack,
+	if (!map_process_stack(root->group->loaded_image, startup_stack,
 	    &root->initial_user_stack, 0, NULL, 0, NULL)) {
 		release_process(root);
 		return UINT64_MAX;
 	}
 	insert_process(root);
 	current_process = root;
-	if (!address_space_activate(root->address_space)) {
+	if (!address_space_activate(root->group->address_space)) {
 		klog("panic: failed to activate initial process\n");
 		kernel_halt();
 	}
 	gdt_set_kernel_stack(process_kernel_stack_top(root));
 	arch_fpu_restore(root->fpu_state);
-	status = user_enter(root->loaded_image->entry, root->initial_user_stack);
+	status = user_enter(root->group->loaded_image->entry, root->initial_user_stack);
 	arch_fpu_restore_kernel_state();
 	gdt_restore_kernel_stack();
 	if (!address_space_activate(vmm_kernel_address_space())) {
@@ -1829,6 +1883,7 @@ struct interrupt_frame *
 process_fork(struct interrupt_frame *frame, uint64_t *error)
 {
 	struct process *child;
+	struct address_space *child_space;
 	uintptr_t stack_top;
 	struct interrupt_frame *child_frame;
 	uint64_t *source_words = (uint64_t *)frame;
@@ -1851,15 +1906,28 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 		for (byte = 0; byte < ARCH_FPU_STATE_SIZE; byte++)
 			child->fpu_state[byte] = current_process->fpu_state[byte];
 	}
+	child->group = NULL;
 	child->kernel_stack = kheap_alloc(PROCESS_KERNEL_STACK_SIZE);
-	child->address_space = kheap_alloc(sizeof(*child->address_space));
-	if (child->kernel_stack == NULL || child->address_space == NULL ||
-	    !address_space_clone(current_process->address_space,
-	    child->address_space)) {
-		if (child->address_space != NULL)
-			(void)kheap_free(child->address_space);
+	child_space = kheap_alloc(sizeof(*child_space));
+	if (child->kernel_stack == NULL || child_space == NULL ||
+	    !address_space_clone(current_process->group->address_space,
+	    child_space)) {
+		if (child_space != NULL)
+			(void)kheap_free(child_space);
 		if (child->kernel_stack != NULL)
 			(void)kheap_free(child->kernel_stack);
+		(void)kheap_free(child);
+		*error = EAGAIN;
+		return frame;
+	}
+	child->group = process_group_create(child_space, NULL);
+	if (child->group == NULL) {
+		if (!address_space_destroy_with_pages(child_space) ||
+		    !kheap_free(child_space)) {
+			klog("panic: failed to rollback fork address space\n");
+			kernel_halt();
+		}
+		(void)kheap_free(child->kernel_stack);
 		(void)kheap_free(child);
 		*error = EAGAIN;
 		return frame;
@@ -1894,7 +1962,6 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->parent = current_process;
 	for (i = 0; i < sizeof(child->current_directory); i++)
 		child->current_directory[i] = current_process->current_directory[i];
-	child->loaded_image = NULL;
 	child->tls = current_process->tls;
 	child->initial_user_stack = current_process->initial_user_stack;
 	child->user_fs_base = current_process->user_fs_base;
@@ -1903,8 +1970,7 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	for (i = 0; i < child->signal_depth; i++)
 		child->signal_stack[i] = current_process->signal_stack[i];
 	if (!fd_table_clone(&child->descriptors, &current_process->descriptors)) {
-		(void)address_space_destroy_with_pages(child->address_space);
-		(void)kheap_free(child->address_space);
+		process_group_release(child->group);
 		(void)kheap_free(child->kernel_stack);
 		(void)kheap_free(child);
 		*error = EAGAIN;
@@ -1934,10 +2000,10 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	const struct os_credentials *exec_credentials)
 {
 	struct process *process = current_process;
+	struct process_group *replacement_group;
+	struct process_group *old_group;
 	struct elf_loaded_image *replacement;
 	uint64_t new_entry;
-	struct elf_loaded_image *old_image;
-	struct address_space *old_space;
 	struct interrupt_frame *new_frame;
 	uintptr_t stack_top;
 
@@ -1958,11 +2024,17 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 		*error = ENOMEM;
 		return frame;
 	}
-	new_entry = replacement->entry;
-	old_image = process->loaded_image;
-	old_space = process->address_space;
-	if (!address_space_activate(&replacement->address_space)) {
+	replacement_group = process_group_create(&replacement->address_space,
+	    replacement);
+	if (replacement_group == NULL) {
 		release_loaded_image(replacement);
+		*error = ENOMEM;
+		return frame;
+	}
+	new_entry = replacement->entry;
+	old_group = process->group;
+	if (!address_space_activate(&replacement->address_space)) {
+		process_group_release(replacement_group);
 		*error = ENOMEM;
 		return frame;
 	}
@@ -1974,21 +2046,12 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	process->credentials.saved_uid = process->credentials.effective_uid;
 	process->credentials.saved_gid = process->credentials.effective_gid;
 	process_set_name(process, name);
-	process->loaded_image = replacement;
-	process->address_space = &replacement->address_space;
+	process->group = replacement_group;
 	process->tls = process_tls_from_plan(&replacement->plan);
 	process->user_fs_base = 0;
 	arch_fpu_init_process_state(process->fpu_state);
 	arch_fpu_restore(process->fpu_state);
-	if (old_image != NULL) {
-		release_loaded_image(old_image);
-	} else {
-		if (!address_space_destroy_with_pages(old_space) ||
-		    !kheap_free(old_space)) {
-			klog("panic: exec could not release old address space\n");
-			kernel_halt();
-		}
-	}
+	process_group_release(old_group);
 	process->initial_user_stack = stack_top;
 	os_signal_exec_state(&process->signals);
 	process->signal_depth = 0;
@@ -2082,7 +2145,7 @@ reap_child(struct process *parent, struct process *child,
 
 	int32_t status = child->exit_signal ? child->exit_signal :
 	    (int32_t)child->exit_status << 8;
-	if (status_address != 0 && !vmm_copy_to_user(parent->address_space,
+	if (status_address != 0 && !vmm_copy_to_user(parent->group->address_space,
 	    status_address, &status, sizeof(status))) {
 		*error = EFAULT;
 		return false;

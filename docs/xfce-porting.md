@@ -263,11 +263,23 @@ cross-compilation alone is not sufficient.
   syscall checks passed (92 seconds), including a second pass after the musl
   wrapper change (92 seconds). `make musl-check` also passes in the standalone
   QEMU guest. TinyX, twm, xterm and feh now build and are assembled into the
-  `twm-1.0.1.spkg` package. A graphical guest smoke test is still outstanding.
+  `twm-1.0.1.spkg` package. A QMP graphical smoke test now confirms TinyX/twm
+  startup and interactive xterm input/output.
 - Milestone 2: initial plan drafted; source inspection of every XFCE 4.20.0
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
+- First process-group ownership step is implemented: `struct process_group`
+  now owns the address-space pointer and ELF image, with last-reference
+  teardown. Initial launch creates a group; fork creates a separate group for
+  the cloned address space; exec activates a replacement image before
+  switching groups and releasing the old one. The process-group reference
+  count currently has one holder because user-thread creation is not
+  implemented yet. Credentials, descriptors, signal state and working
+  directory have not been moved into the group, and no pthread behavior is
+  enabled. `make src/build/kernel.elf` and `make musl-system-check` pass after
+  this change; the latter booted the updated kernel and completed its existing
+  shell, fork/exec, filesystem and networking checks in 92.5 seconds.
 - PCRE2 10.49 is now built as an OpenSillicon-targeted static 8-bit library
   with Unicode enabled, JIT/16-bit/32-bit support disabled, and installed into
   an isolated build prefix with its headers and `libpcre2-8.pc`. The pinned
@@ -298,5 +310,5 @@ cross-compilation alone is not sufficient.
   unpacked only under ignored `src/build/host-tools`; a clean build still
   expects Autoconf, Automake, Libtool, Perl, Meson, Ninja, Bison and Flex on the
   host. The thread ownership and SMP serialization audit above is complete
-  enough to guide the next design/code step; no kernel thread changes have been
-  made yet.
+  enough to guide the next design/code step; user-thread scheduling and shared
+  process-resource semantics remain unimplemented.
