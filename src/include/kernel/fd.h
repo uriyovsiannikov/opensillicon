@@ -86,9 +86,6 @@ int fd_find_free_descriptor(struct fd_table *table);
 int fd_install_pair(struct fd_table *table, struct fd_object *first,
 	struct fd_object *second, int *first_descriptor,
 	int *second_descriptor);
-/* Borrowed pointer only; callers racing close must use fd_object_acquire. */
-struct fd_object *fd_object_for_descriptor(struct fd_table *table,
-	uint64_t descriptor);
 /* Returns a reference held until fd_object_put; safe against concurrent close. */
 struct fd_object *fd_object_acquire(struct fd_table *table,
 	uint64_t descriptor);

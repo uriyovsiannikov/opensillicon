@@ -174,33 +174,33 @@ syscall_device_bsp(struct interrupt_frame *frame)
 	case SYSCALL_IOCTL:
 		{
 			struct os_winsize window = { 0 };
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 
 			if (object == NULL) {
 				syscall_error(frame, 9);
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi == OS_HDA_PROBE || frame->rsi == OS_HDA_TONE) {
 				struct os_credentials credentials;
 				if (!process_current_credentials(&credentials) ||
 				    credentials.effective_uid != 0) {
 					syscall_error(frame, EPERM);
-					break;
+					goto ioctl_done;
 				}
 				if (object->operations->ioctl == NULL) {
 					syscall_error(frame, ENOTTY);
-					break;
+					goto ioctl_done;
 				}
 				if (!vmm_validate_user_write(vmm_active_address_space(), frame->rdx,
 					sizeof(struct os_hda_report))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				struct os_hda_report *report = kheap_alloc(sizeof(*report));
 				if (report == NULL) {
 					syscall_error(frame, ENOMEM);
-					break;
+					goto ioctl_done;
 				}
 				memset(report, 0, sizeof(*report));
 				int error =
@@ -213,33 +213,35 @@ syscall_device_bsp(struct interrupt_frame *frame)
 					syscall_error(frame, errno_from_kernel(error));
 				else
 					frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
             if (frame->rsi == OS_AUDIO_GETINFO || frame->rsi == OS_AUDIO_SETVOLUME ||
                 frame->rsi == OS_AUDIO_DRAIN || frame->rsi == OS_AUDIO_RESET) {
-                if (!hda_audio_is_object(object)) { syscall_error(frame, ENOTTY); break; }
+                if (!hda_audio_is_object(object)) { syscall_error(frame, ENOTTY); goto ioctl_done; }
                 struct os_audio_info info={0};uint32_t volume=0;
                 void *payload=NULL;
                 if(frame->rsi==OS_AUDIO_GETINFO) {
                     if(!vmm_validate_user_write(vmm_active_address_space(),frame->rdx,sizeof(info))) {
-                        syscall_error(frame, EFAULT); break;
+                        syscall_error(frame, EFAULT); goto ioctl_done;
                     }
                     payload=&info;
                 } else if(frame->rsi==OS_AUDIO_SETVOLUME) {
                     if(!vmm_copy_from_user(vmm_active_address_space(),&volume,frame->rdx,sizeof(volume))) {
-                        syscall_error(frame, EFAULT); break;
+                        syscall_error(frame, EFAULT); goto ioctl_done;
                     }
                     payload=&volume;
                 }
                 int result=object->operations->ioctl(object->context,frame->rsi,payload);
-                if(result==-EAGAIN && frame->rsi==OS_AUDIO_DRAIN && !fd_object_nonblocking(object))
-                    return process_block_on_channel(frame,fd_readiness_wait_channel());
-                if(result) {syscall_error(frame,errno_from_kernel(result));break;}
+                if(result==-EAGAIN && frame->rsi==OS_AUDIO_DRAIN && !fd_object_nonblocking(object)) {
+                    frame = process_block_on_channel(frame, fd_readiness_wait_channel());
+                    goto ioctl_done;
+                }
+                if(result) {syscall_error(frame,errno_from_kernel(result));goto ioctl_done;}
                 if(frame->rsi==OS_AUDIO_GETINFO &&
                     !vmm_copy_to_user(vmm_active_address_space(),frame->rdx,&info,sizeof(info))) {
-                    syscall_error(frame,EFAULT);break;
+                    syscall_error(frame,EFAULT);goto ioctl_done;
                 }
-                frame->rax=0;break;
+                frame->rax=0;goto ioctl_done;
             }
 			if (frame->rsi == OS_DIOCGSECTORSIZE ||
 			    frame->rsi == OS_DIOCGMEDIASIZE ||
@@ -254,7 +256,7 @@ syscall_device_bsp(struct interrupt_frame *frame)
 						&credentials) ||
 					    credentials.effective_uid != 0) {
 						syscall_error(frame, 1);
-						break;
+						goto ioctl_done;
 					}
 				}
 
@@ -286,7 +288,7 @@ syscall_device_bsp(struct interrupt_frame *frame)
 				    !vmm_validate_user_write(
 					space, frame->rdx, size)) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				int result = object->operations->ioctl
 				    ? object->operations->ioctl(
@@ -301,14 +303,14 @@ syscall_device_bsp(struct interrupt_frame *frame)
 					syscall_error(frame, EFAULT);
 				else
 					frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi == OS_FIONBIO) {
 				int enabled;
 				if (!vmm_copy_from_user(vmm_active_address_space(),
 				    &enabled, frame->rdx, sizeof(enabled))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				if (enabled)
 					__atomic_fetch_or(&object->status_flags, OS_O_NONBLOCK, __ATOMIC_RELAXED);
@@ -316,80 +318,80 @@ syscall_device_bsp(struct interrupt_frame *frame)
 					__atomic_fetch_and(&object->status_flags, ~OS_O_NONBLOCK, __ATOMIC_RELAXED);
 				fd_readiness_wake();
 				frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi == OS_FIONREAD) {
 				size_t available;
 				int result;
 				if (!(unix_socket_is_object(object) || pty_is_object(object))) {
 					syscall_error(frame, ENOTTY);
-					break;
+					goto ioctl_done;
 				}
 				if (!vmm_validate_user_write(vmm_active_address_space(),
 				    frame->rdx, sizeof(int))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				result = pty_is_object(object) ? pty_bytes_available(object, &available) :
 				    unix_socket_bytes_available(object, &available);
 				if (result != 0) {
 					syscall_error(frame, errno_from_kernel(result));
-					break;
+					goto ioctl_done;
 				}
 				int value = (int)available;
 				if (!vmm_copy_to_user(vmm_active_address_space(),
 				    frame->rdx, &value, sizeof(value))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi == OS_TIOCSINPUT) {
 				int acquire;
 
 				if (!fd_object_is_console(object)) {
 					syscall_error(frame, ENOTTY);
-					break;
+					goto ioctl_done;
 				}
 				if (!vmm_copy_from_user(vmm_active_address_space(),
 				    &acquire, frame->rdx, sizeof(acquire))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				if (acquire != 0 && acquire != 1) {
 					syscall_error(frame, EINVAL);
-					break;
+					goto ioctl_done;
 				}
 				if (!tty_console_input_set(acquire != 0,
 				    process_current_pid(), process_current_ppid())) {
 					syscall_error(frame, 1U);
-					break;
+					goto ioctl_done;
 				}
 				frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi == OS_TIOCSFB) {
 				int enabled;
 
 				if (!fd_object_is_console(object)) {
 					syscall_error(frame, ENOTTY);
-					break;
+					goto ioctl_done;
 				}
 				if (!vmm_copy_from_user(vmm_active_address_space(), &enabled,
 				    frame->rdx, sizeof(enabled))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				if ((enabled != 0 && enabled != 1) ||
 				    !tty_console_framebuffer_set(enabled != 0,
 				    process_current_pid())) {
 					syscall_error(frame, enabled != 0 && enabled != 1 ?
 					    EINVAL : 1U);
-					break;
+					goto ioctl_done;
 				}
 				frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (pty_is_object(object) &&
 			    (frame->rsi == OS_TIOCGWINSZ || frame->rsi == OS_TIOCSWINSZ)) {
@@ -401,7 +403,7 @@ syscall_device_bsp(struct interrupt_frame *frame)
 				    (!set && !vmm_validate_user_write(space, frame->rdx,
 				    sizeof(dimensions)))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				(void)pty_window(object, &dimensions, set);
 				if (!set && !vmm_copy_to_user(space, frame->rdx,
@@ -409,7 +411,7 @@ syscall_device_bsp(struct interrupt_frame *frame)
 					syscall_error(frame, EFAULT);
 				else
 					frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if ((pty_is_object(object) || fd_object_is_terminal(object)) &&
 			    (frame->rsi == OS_TCSBRK || frame->rsi == OS_TCFLSH)) {
@@ -423,7 +425,7 @@ syscall_device_bsp(struct interrupt_frame *frame)
 					result = pty_is_object(object) ? pty_flush_input(object) : tty_flush_input();
 				if (result) syscall_error(frame, errno_from_kernel(result));
 				else frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if ((pty_is_object(object) || fd_object_is_terminal(object)) &&
 			    (frame->rsi >= OS_TCGETS && frame->rsi <= OS_TCSETSF)) {
@@ -437,11 +439,11 @@ syscall_device_bsp(struct interrupt_frame *frame)
 				    (!set && !vmm_validate_user_write(space, frame->rdx,
 				    sizeof(attributes)))) {
 					syscall_error(frame, EFAULT);
-					break;
+					goto ioctl_done;
 				}
 				if (frame->rsi == OS_TCSETSF) {
 					result = pty_is_object(object) ? pty_flush_input(object) : tty_flush_input();
-					if (result) { syscall_error(frame, errno_from_kernel(result)); break; }
+					if (result) { syscall_error(frame, errno_from_kernel(result)); goto ioctl_done; }
 				}
 				if (pty_is_object(object))
 					result = pty_termios(object, &attributes, set);
@@ -461,35 +463,37 @@ syscall_device_bsp(struct interrupt_frame *frame)
 				}
 				if (result != 0) {
 					syscall_error(frame, errno_from_kernel(result));
-					break;
+					goto ioctl_done;
 				}
 				if (!set && !vmm_copy_to_user(space, frame->rdx,
 				    &attributes, sizeof(attributes)))
 					syscall_error(frame, EFAULT);
 				else
 					frame->rax = 0;
-				break;
+				goto ioctl_done;
 			}
 			if (!fd_object_is_terminal(object)) {
 				syscall_error(frame, ENOTTY);
-				break;
+				goto ioctl_done;
 			}
 			if (frame->rsi != OS_TIOCGWINSZ) {
 				syscall_error(frame, ENOTTY);
-				break;
+				goto ioctl_done;
 			}
 			if (!vmm_validate_user_write(vmm_active_address_space(),
 			    frame->rdx, sizeof(window))) {
 				syscall_error(frame, EFAULT);
-				break;
+				goto ioctl_done;
 			}
 			if (!tty_dimensions(&window.rows, &window.columns) ||
 			    !vmm_copy_to_user(vmm_active_address_space(), frame->rdx,
 			    &window, sizeof(window))) {
 				syscall_error(frame, EFAULT);
-				break;
+				goto ioctl_done;
 			}
 			frame->rax = 0;
+		ioctl_done:
+			fd_object_put(object);
 		}
 		break;
 	default:

@@ -10,8 +10,6 @@
 #include "kernel/tty.h"
 #include "kernel/vfs.h"
 
-static struct fd_object *get_object(struct fd_table *table,
-	uint64_t descriptor);
 static bool console_framebuffer_enabled;
 static uint8_t fd_readiness_channel;
 
@@ -283,18 +281,6 @@ fd_install_pair(struct fd_table *table, struct fd_object *first,
 }
 
 struct fd_object *
-fd_object_for_descriptor(struct fd_table *table, uint64_t descriptor)
-{
-	struct fd_object *object;
-	uint64_t flags;
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY) return NULL;
-	flags = spinlock_lock_irqsave(&table->lock);
-	object = get_object(table, descriptor);
-	spinlock_unlock_irqrestore(&table->lock, flags);
-	return object;
-}
-
-struct fd_object *
 fd_object_acquire(struct fd_table *table, uint64_t descriptor)
 {
 	struct fd_object *object;
@@ -477,14 +463,6 @@ fd_dup_to(struct fd_table *table, uint64_t source, uint64_t destination,
 	spinlock_unlock_irqrestore(&table->lock, lock_flags);
 	fd_object_put(old_destination);
 	return (int)destination;
-}
-
-static struct fd_object *
-get_object(struct fd_table *table, uint64_t descriptor)
-{
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY)
-		return NULL;
-	return table->entries[descriptor];
 }
 
 int
