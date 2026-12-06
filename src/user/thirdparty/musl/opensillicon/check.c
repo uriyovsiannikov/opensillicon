@@ -85,6 +85,17 @@ static int large_iovec_check(void)
  }
  CHECK(!memcmp(data,result,length));
  CHECK(readv(fd,vectors,2)==0);
+ int shared_read=dup(fd); CHECK(shared_read>=0);
+ CHECK(lseek(fd,7,SEEK_SET)==7);
+ struct os_iovec invalid_read[2]={{(uint64_t)(uintptr_t)result,13},{1,1}};
+ CHECK(__os_raw(SYSCALL_READV,shared_read,(long)invalid_read,2,0,0,0)==-EFAULT);
+ CHECK(lseek(fd,0,SEEK_CUR)==7);
+ struct iovec shared_vectors[2]={{result,13},{result+13,1027}};
+ CHECK(readv(shared_read,shared_vectors,2)==1040);
+ CHECK(!memcmp(result,data+7,1040) && lseek(fd,0,SEEK_CUR)==1047);
+ CHECK(read(fd,result,19)==19 && !memcmp(result,data+1047,19));
+ CHECK(lseek(shared_read,0,SEEK_CUR)==1066 && close(shared_read)==0);
+ CHECK(lseek(fd,0,SEEK_END)==(off_t)length);
  struct iovec overflow[2]={{data,(size_t)INT64_MAX},{data,1}};
  CHECK(writev(fd,overflow,2)==-1 && errno==EINVAL);
  CHECK(readv(fd,overflow,2)==-1 && errno==EINVAL);

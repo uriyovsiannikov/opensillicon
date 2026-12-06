@@ -72,6 +72,11 @@ void fd_object_get(struct fd_object *object);
 void fd_object_put(struct fd_object *object);
 int fd_object_read(struct fd_object *object, void *buffer, size_t length,
 	size_t *read_length);
+/* Deliver under the position lock before committing the offset. The copy
+ * callback must not sleep or reenter this object's positioned operations. */
+int fd_object_read_to(struct fd_object *object, void *buffer, size_t length,
+	size_t *read_length, bool (*copy)(void *, const void *, size_t),
+	void *copy_context);
 int fd_object_write(struct fd_object *object, const void *buffer,
 	size_t length, size_t *write_length);
 /* User writes pass the current effective UID; the plain API is trusted root I/O. */

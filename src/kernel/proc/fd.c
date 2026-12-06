@@ -470,8 +470,9 @@ fd_dup_to(struct fd_table *table, uint64_t source, uint64_t destination,
 }
 
 int
-fd_object_read(struct fd_object *object, void *buffer, size_t length,
-	size_t *read_length)
+fd_object_read_to(struct fd_object *object, void *buffer, size_t length,
+	size_t *read_length, bool (*copy)(void *, const void *, size_t),
+	void *copy_context)
 {
 	uint64_t offset;
 	uint64_t lock_flags = 0;
@@ -500,6 +501,14 @@ fd_object_read(struct fd_object *object, void *buffer, size_t length,
 			spinlock_unlock_irqrestore(&object->offset_lock, lock_flags);
 		return -EIO;
 	}
+	/* Positioned reads publish their cursor only after delivery succeeds.
+	 * Stream callbacks may already have consumed bytes; their position is
+	 * never rewound after a failed copy. The callback must not sleep. */
+	if (amount != 0 && copy != NULL && !copy(copy_context, buffer, amount)) {
+		if (positioned)
+			spinlock_unlock_irqrestore(&object->offset_lock, lock_flags);
+		return -EFAULT;
+	}
 	if (positioned)
 		__atomic_store_n(&object->offset, offset + amount, __ATOMIC_RELAXED);
 	else
@@ -508,6 +517,13 @@ fd_object_read(struct fd_object *object, void *buffer, size_t length,
 	if (positioned)
 		spinlock_unlock_irqrestore(&object->offset_lock, lock_flags);
 	return 0;
+}
+
+int
+fd_object_read(struct fd_object *object, void *buffer, size_t length,
+	size_t *read_length)
+{
+	return fd_object_read_to(object, buffer, length, read_length, NULL, NULL);
 }
 
 int

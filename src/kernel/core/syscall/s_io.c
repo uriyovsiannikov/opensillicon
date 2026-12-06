@@ -463,7 +463,7 @@ done:
 }
 
 static bool
-pipe_copy_user(void *context, const void *source, size_t length)
+io_copy_user(void *context, const void *source, size_t length)
 {
 	return vmm_copy_to_user(vmm_active_address_space(), (uintptr_t)context,
 	    source, length);
@@ -501,8 +501,6 @@ syscall_readv(struct interrupt_frame *frame)
 		while (offset < vectors[i].length) {
 			size_t chunk = (size_t)(vectors[i].length - offset);
 			size_t amount = 0;
-			uint64_t old_offset = pipe_is_read_endpoint(object) ? 0 :
-			    fd_object_get_offset(object);
 
 			if (chunk > sizeof(buffer))
 				chunk = sizeof(buffer);
@@ -512,7 +510,7 @@ syscall_readv(struct interrupt_frame *frame)
 			if (received != 0 && fd_object_is_terminal(object))
 				goto partial;
 			if (pipe_is_read_endpoint(object)) {
-				result = pipe_read_to(object, chunk, pipe_copy_user,
+				result = pipe_read_to(object, chunk, io_copy_user,
 				    (void *)(uintptr_t)(vectors[i].base + offset), &amount);
 				if (result == -(int)EAGAIN) {
 					if (received != 0)
@@ -526,8 +524,9 @@ syscall_readv(struct interrupt_frame *frame)
 					goto done;
 				}
 			} else {
-				result = fd_object_read(object, buffer, chunk,
-				    &amount);
+				result = fd_object_read_to(object, buffer, chunk,
+				    &amount, io_copy_user,
+				    (void *)(uintptr_t)(vectors[i].base + offset));
 				if (result == -(int)EAGAIN &&
 				    (unix_socket_is_object(object) || pty_is_object(object) ||
 				    tcp_socket_is_object(object) || hda_audio_is_object(object))) {
@@ -546,16 +545,6 @@ syscall_readv(struct interrupt_frame *frame)
 				if (received != 0)
 					goto partial;
 				syscall_error(frame, errno_from_kernel(result));
-				goto done;
-			}
-			if (!pipe_is_read_endpoint(object) && amount != 0 && !vmm_copy_to_user(
-			    vmm_active_address_space(), vectors[i].base + offset,
-			    buffer, amount)) {
-				if (!pipe_is_read_endpoint(object))
-					(void)fd_object_set_offset(object, old_offset);
-				if (received != 0)
-					goto partial;
-				syscall_error(frame, EFAULT);
 				goto done;
 			}
 			received += amount;

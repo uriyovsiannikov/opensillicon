@@ -452,3 +452,16 @@ cross-compilation alone is not sufficient.
   relies on clear-TID release/wake on exit. User-copy page-table walks do not
   currently pin pages against concurrent unmap; the getdents offset lock does
   not solve that separate address-space lifetime prerequisite for CLONE_VM.
+- Read delivery now uses `fd_object_read_to`: positioned callbacks and the
+  non-sleeping copy callback execute under the same offset lock, and the
+  cursor commits after delivery. Scalar read and readv use this path; the
+  separate snapshot/rollback that could overwrite another operation's cursor
+  has been removed. This supersedes the readv rollback gap above. Pipes keep
+  their existing transactional copy path. Stream devices can consume bytes
+  on a late copy fault; changing their offset cannot undo that consumption.
+  The guest test checks a bad second iovec without cursor consumption, then
+  reads across multiple chunks through dup and verifies the shared cursor
+  and subsequent scalar read. Kernel build and `make musl-check` pass (22.1s);
+  `make musl-system-check` also passes (94.4s).
+  Whole-call readv/writev serialization across chunks is still required for
+  concurrent regular-file operations before user threads are enabled.
