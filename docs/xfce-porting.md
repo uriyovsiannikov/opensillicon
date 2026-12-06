@@ -314,3 +314,28 @@ cross-compilation alone is not sufficient.
   host. The thread ownership and SMP serialization audit above is complete
   enough to guide the next design/code step; user-thread scheduling and shared
   process-resource semantics remain unimplemented.
+- Follow-up source audit for milestone 3: the existing `struct process` is the
+  unit stored in the BSP-owned global process ring and the AP dispatch queues.
+  An AP runs one saved process context, then returns syscalls, faults and exits
+  to the BSP for service. The cooperative kernel `struct thread` in
+  `scheduler.c` has a kernel stack and C entry point only; it is not a user
+  context and cannot directly host pthreads. Thread support must extend the
+  user-context scheduler and lifecycle rather than reuse the kernel worker API.
+- The process group now holds shared address-space and descriptor ownership,
+  but group references still have one holder. `process->id` is also still used
+  as the externally reported PID and process-table identity. A thread design
+  must introduce distinct TID and TGID semantics, define which context is the
+  process leader, and make wait/reap and `exit` versus `exit_group` operate on
+  the right lifetime. The musl syscall overlay currently maps both exit calls
+  to the same kernel operation, and its `__clone` remains explicitly disabled.
+- Before enabling shared-address-space execution, audit VMM mutation and TLB
+  invalidation across CPUs. Address-space create/activate/destroy/clone use a
+  lifecycle lock, while user page-table edits have additional locking paths;
+  this does not by itself prove concurrent thread-safe `mmap`, `munmap`,
+  `mprotect`, or cross-CPU invalidation. The next implementation sequence is
+  (1) specify thread/process IDs and exit/reap semantics, (2) make user-context
+  scheduling support multiple contexts from one group with independent kernel
+  stacks, register/FPU/TLS/signal-mask state, (3) implement musl's x86_64 clone
+  contract and per-thread exit/join bookkeeping, and (4) add a real blocking
+  synchronization primitive before enabling pthread creation. Keep `__clone`
+  failing until the invariants and guest tests are in place.
