@@ -79,6 +79,8 @@ struct process_group {
 	uint32_t file_creation_mask;
 	struct fd_table descriptors;
 	char current_directory[VFS_PATH_MAX];
+	uint64_t real_timer_deadline;
+	uint64_t real_timer_interval;
 	struct address_space *address_space;
 	struct elf_loaded_image *loaded_image;
 };
@@ -93,8 +95,6 @@ struct process {
 	uint8_t requested_exit_status;
 	uint64_t waiting_for;
 	uint64_t wake_tick;
-	uint64_t real_timer_deadline;
-	uint64_t real_timer_interval;
 	uint64_t select_deadline;
 	uint64_t nanosleep_start_tick;
 	int64_t nanosleep_seconds;
@@ -491,6 +491,9 @@ process_group_create(struct address_space *address_space,
 	if (group == NULL)
 		return NULL;
 	group->references = 1;
+	group->real_timer_deadline = 0;
+	group->real_timer_interval = 0;
+	group->pending_signals = 0;
 	group->address_space = address_space;
 	group->loaded_image = loaded_image;
 	return group;
@@ -1772,8 +1775,6 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->requested_exit_status = 0;
 	root->waiting_for = 0;
 	root->wake_tick = 0;
-	root->real_timer_deadline = 0;
-	root->real_timer_interval = 0;
 	root->select_deadline = 0;
 	root->nanosleep_start_tick = 0;
 	root->nanosleep_seconds = 0;
@@ -1986,8 +1987,6 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->waiting_for = 0;
 	child->wake_tick = 0;
 	/* Interval timers are not inherited across fork. */
-	child->real_timer_deadline = 0;
-	child->real_timer_interval = 0;
 	child->select_deadline = 0;
 	child->nanosleep_start_tick = 0;
 	child->nanosleep_seconds = 0;
@@ -2082,6 +2081,8 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	replacement_group->pid = old_group->pid;
 	replacement_group->credentials = old_group->credentials;
 	replacement_group->file_creation_mask = old_group->file_creation_mask;
+	replacement_group->real_timer_deadline = old_group->real_timer_deadline;
+	replacement_group->real_timer_interval = old_group->real_timer_interval;
 	for (size_t i = 0; i < sizeof(replacement_group->current_directory); i++)
 		replacement_group->current_directory[i] =
 		    old_group->current_directory[i];
@@ -2428,8 +2429,8 @@ process_timer_wakeup(uint64_t ticks)
 		return;
 	process = process_head;
 	do {
-		if (process->real_timer_deadline != 0 &&
-		    ticks >= process->real_timer_deadline) {
+		if (process->group->real_timer_deadline != 0 &&
+		    ticks >= process->group->real_timer_deadline) {
 			bool notify;
 			uint64_t flags = spinlock_lock_irqsave(&signal_lock);
 				notify = process->group->signal_actions.actions[OS_SIGALRM].handler !=
@@ -2438,13 +2439,13 @@ process_timer_wakeup(uint64_t ticks)
 			(void)os_signal_queue_pending(&process->group->pending_signals,
 			    OS_SIGALRM);
 			spinlock_unlock_irqrestore(&signal_lock, flags);
-			if (process->real_timer_interval != 0 &&
-			    ticks <= UINT64_MAX - process->real_timer_interval)
-				process->real_timer_deadline = ticks +
-				    process->real_timer_interval;
+			if (process->group->real_timer_interval != 0 &&
+			    ticks <= UINT64_MAX - process->group->real_timer_interval)
+				process->group->real_timer_deadline = ticks +
+				    process->group->real_timer_interval;
 			else {
-				process->real_timer_deadline = 0;
-				process->real_timer_interval = 0;
+				process->group->real_timer_deadline = 0;
+				process->group->real_timer_interval = 0;
 			}
 			if (notify)
 				process_wake_group_signal(process->group);
@@ -2476,15 +2477,15 @@ process_real_timer(uint64_t value, uint64_t interval, bool update,
 		return ESRCH;
 	now = timer_ticks();
 	if (old_value != NULL)
-		*old_value = current_process->real_timer_deadline > now ?
-		    current_process->real_timer_deadline - now : 0;
+		*old_value = current_process->group->real_timer_deadline > now ?
+		    current_process->group->real_timer_deadline - now : 0;
 	if (old_interval != NULL)
-		*old_interval = current_process->real_timer_interval;
+		*old_interval = current_process->group->real_timer_interval;
 	if (update) {
 		if (value != 0 && value > UINT64_MAX - now)
 			return EINVAL;
-		current_process->real_timer_deadline = value == 0 ? 0 : now + value;
-		current_process->real_timer_interval = interval;
+		current_process->group->real_timer_deadline = value == 0 ? 0 : now + value;
+		current_process->group->real_timer_interval = interval;
 	}
 	return 0;
 }

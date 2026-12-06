@@ -98,10 +98,9 @@ implemented and remaining ownership divides as follows:
   alternate signal stack, nanosleep state, and thread-clear-TID address.
 - Implemented process-group state: address space and loaded ELF image, PID/name,
   credentials and umask, working directory, descriptor table, signal
-  dispositions and process-pending signals.
-- Still stored per execution context: interval timers, parent/child relation
-  and waitable exit status. These need explicit process-wide ownership before
-  thread creation.
+  dispositions, process-pending signals and `ITIMER_REAL` deadline/interval.
+- Still stored per execution context: parent/child relation and waitable exit
+  status. These need explicit process-wide ownership before thread creation.
 
 This split is required before adding `CLONE_VM` semantics. A small thread-only
 change that merely aliases `address_space` would double-destroy it at reap,
@@ -363,5 +362,8 @@ cross-compilation alone is not sufficient.
   caller's mask without pending signals; `exec` preserves process-pending
   signals and resets caught dispositions while preserving ignored ones. Kernel
   build and `make musl-check` pass, including the existing signal, fork and
-  exec checks. Group interval timers and child/wait ownership still need to
-  move off individual contexts before multithreaded processes are correct.
+  exec checks. The `ITIMER_REAL` deadline and interval are now group-owned;
+  fork starts with a disarmed timer and exec preserves the running timer. Kernel
+  build and `make musl-check` pass, including the timer/fork checks. Child/wait
+  ownership still needs to move off individual contexts before multithreaded
+  processes are correct.
