@@ -268,14 +268,14 @@ cross-compilation alone is not sufficient.
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
-- Latest GUI-smoke attempt: `make live-iso PKG_CA_CERT=src/build/pkg-test-tls/ca.pem`
-  succeeds, and the host-side HTTPS package index responds with HTTP 200. The
-  QEMU guest reaches the shell, but this run has no DHCP lease (`ifconfig` says
-  IPv4 configuration pending; `ping 10.15.3.2` reports no route), so it cannot
-  fetch/install the already-built `twm` package for a graphical check. This
-  does not confirm whether the blank xterm in the user screenshot is an input
-  path issue; resolve guest networking or stage the package into the test root,
-  then capture a QMP screenshot before diagnosing xterm further.
+- Milestone 1 graphical smoke now passes. After waiting for the guest's DHCP
+  lease, `pkg update` fetched the one-package HTTPS index and `pkg add twm`
+  installed the static TinyX/twm/xterm/feh package. `startx` launched TinyX,
+  twm and xterm in QEMU; QMP keyboard input typed `echo XTERM_INPUT_OK`, and a
+  QMP screenshot showed both the command and its output. The initial blank
+  capture was taken before the shell prompt had appeared. xterm still prints
+  nonfatal locale/input-method warnings, but accepted and displayed keyboard
+  input. The screenshot is in ignored `src/build/xfce-gui-smoke/` output.
 - Implemented and verified: both musl guest checks now use the discovered
   firmware, the static probe links the target sysroot, and ncurses embeds its
   terminal fallbacks without relying on preinstalled host tic utilities. The
