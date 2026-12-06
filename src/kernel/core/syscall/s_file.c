@@ -47,7 +47,8 @@ syscall_getdents(struct interrupt_frame *frame)
 	char *output = (char *)records;
 	struct fd_table *table = current_fd_table();
 	uint64_t descriptor = frame->rdi;
-	uint64_t start_offset;
+	uint64_t cursor;
+	uint64_t lock_flags;
 	size_t capacity;
 	size_t written = 0;
 	int result;
@@ -57,30 +58,39 @@ syscall_getdents(struct interrupt_frame *frame)
 		syscall_error(frame, EBADF);
 		return frame;
 	}
-	fd_object_put(object);
 	if (frame->rdx == 0 || frame->rdx > OS_GETDENTS_MAX) {
 		syscall_error(frame, EINVAL);
+		fd_object_put(object);
 		return frame;
 	}
 	capacity = (size_t)frame->rdx;
 	if (!vmm_validate_user_write(vmm_active_address_space(), frame->rsi,
 	    capacity)) {
 		syscall_error(frame, EFAULT);
+		fd_object_put(object);
 		return frame;
 	}
-	start_offset = fd_get_offset(table, descriptor);
+	if (object->operations->readdir == NULL) {
+		syscall_error(frame, ENOTDIR);
+		fd_object_put(object);
+		return frame;
+	}
+	/* Keep iteration and publication on one open description. Advance the
+	 * shared cursor only after its complete output has reached userspace. */
+	lock_flags = spinlock_lock_irqsave(&object->offset_lock);
+	cursor = __atomic_load_n(&object->offset, __ATOMIC_RELAXED);
 
 	while (written < capacity) {
 		struct vfs_dirent entry;
 		struct os_dirent_record *record;
-		uint64_t before = fd_get_offset(table, descriptor);
+		uint64_t before = cursor;
 		uint64_t after;
 		size_t name_length = 0;
 		size_t record_length;
 		size_t index;
 		uint8_t type;
 
-		result = fd_readdir(table, descriptor, &entry);
+		result = object->operations->readdir(object->context, cursor, &entry);
 		if (result < 0) {
 			if (written == 0)
 				syscall_error(frame, errno_from_kernel(result));
@@ -88,14 +98,13 @@ syscall_getdents(struct interrupt_frame *frame)
 		}
 		if (result == 0)
 			break;
-		after = fd_get_offset(table, descriptor);
+		after = before + 1U;
 		while (name_length < sizeof(entry.name) &&
 		    entry.name[name_length] != '\0')
 			name_length++;
-		if (before == UINT64_MAX || after != before + 1U || after > INT64_MAX ||
+		if (before == UINT64_MAX || after > INT64_MAX ||
 		    entry.inode == 0 || name_length == 0 ||
 		    name_length == sizeof(entry.name)) {
-			(void)fd_set_offset(table, descriptor, before);
 			if (written == 0)
 				syscall_error(frame, EIO);
 			break;
@@ -109,7 +118,6 @@ syscall_getdents(struct interrupt_frame *frame)
 		else if (entry.type == VNODE_DEVICE)
 			type = OS_DT_CHR;
 		else {
-			(void)fd_set_offset(table, descriptor, before);
 			if (written == 0)
 				syscall_error(frame, EIO);
 			break;
@@ -118,7 +126,6 @@ syscall_getdents(struct interrupt_frame *frame)
 		    name_length + 1U + OS_DIRENT_ALIGNMENT - 1U) &
 		    ~(size_t)(OS_DIRENT_ALIGNMENT - 1U);
 		if (record_length > UINT16_MAX || record_length > capacity - written) {
-			(void)fd_set_offset(table, descriptor, before);
 			if (written == 0)
 				syscall_error(frame, EINVAL);
 			break;
@@ -133,16 +140,20 @@ syscall_getdents(struct interrupt_frame *frame)
 		for (index = 0; index <= name_length; index++)
 			record->name[index] = entry.name[index];
 		written += record_length;
+		cursor = after;
 	}
 	if (written != 0 && !vmm_copy_to_user(vmm_active_address_space(),
 	    frame->rsi, output, written)) {
-		/* The full range was validated above; retain position on any fault. */
-		(void)fd_set_offset(table, descriptor, start_offset);
+		/* Leave the shared position unchanged on a copy fault. */
 		syscall_error(frame, EFAULT);
-		return frame;
+		goto done;
 	}
+	__atomic_store_n(&object->offset, cursor, __ATOMIC_RELAXED);
 	if ((frame->rflags & 1U) == 0)
 		frame->rax = written;
+done:
+	spinlock_unlock_irqrestore(&object->offset_lock, lock_flags);
+	fd_object_put(object);
 	return frame;
 }
 

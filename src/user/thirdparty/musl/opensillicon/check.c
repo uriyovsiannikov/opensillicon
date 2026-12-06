@@ -242,6 +242,22 @@ static int files_check(void)
  }
  CHECK(record_position==(size_t)record_bytes && raw_files==1 && raw_directories==1);
  CHECK(__os_raw(SYSCALL_GETDENTS,raw_dir,(long)records.words,OS_GETDENTS_MAX,0,0,0)==0);
+ /* A short successful batch commits exactly its records to the shared
+  * description; failures and an undersized next batch must not consume one. */
+ CHECK(lseek(raw_dir,0,SEEK_SET)==0);
+ int shared_dir=dup(raw_dir);
+ CHECK(shared_dir>=0);
+ struct os_dirent_record *first_record=(void *)fresh_records;
+ size_t first_length=first_record->record_length;
+ CHECK(__os_raw(SYSCALL_GETDENTS,raw_dir,(long)records.words,first_length,0,0,0)==(long)first_length);
+ CHECK(!memcmp(records.words,fresh_records,first_length));
+ CHECK(__os_raw(SYSCALL_GETDENTS,shared_dir,(long)records.words,1,0,0,0)==-EINVAL);
+ CHECK(__os_raw(SYSCALL_GETDENTS,shared_dir,1,OS_GETDENTS_MAX,0,0,0)==-EFAULT);
+ long remaining_records=__os_raw(SYSCALL_GETDENTS,shared_dir,(long)records.words,OS_GETDENTS_MAX,0,0,0);
+ CHECK(remaining_records==record_bytes-(long)first_length);
+ CHECK(!memcmp(records.words,(char *)fresh_records+first_length,(size_t)remaining_records));
+ CHECK(__os_raw(SYSCALL_GETDENTS,raw_dir,(long)records.words,OS_GETDENTS_MAX,0,0,0)==0);
+ CHECK(close(shared_dir)==0);
  CHECK(close(raw_dir)==0 && close(fresh_dir)==0 && rmdir("entry-dir")==0);
  DIR *dir=opendir(".");
  CHECK(dir);

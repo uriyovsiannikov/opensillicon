@@ -434,3 +434,21 @@ cross-compilation alone is not sufficient.
   with KVM/QMP access outside the sandbox. The sandboxed attempt exited before
   guest boot and is not counted as a guest regression. No concurrent-offset
   stress result is claimed while user-thread creation remains disabled.
+- Getdents now pins one open description across validation, iteration and
+  publication, holding its offset lock until the completed records reach
+  userspace. Iteration uses a local cursor and commits only successfully
+  delivered records; undersized records and copy faults no longer rewind a
+  shared offset after another operation. This supersedes the getdents
+  transaction gap above. Guest coverage now includes a single-record batch,
+  continuation through dup, EINVAL/EFAULT without consumption, and shared EOF.
+  Kernel build and `make musl-check` pass (21.9 seconds), as does
+  `make musl-system-check` (93.8 seconds). Concurrent directory
+  stress still requires user-thread support; readv rollback, separate-open
+  append and shared flock context locking remain open.
+- Further thread-lifecycle audit: musl's overlay `__unmapself` currently exits
+  without unmapping its supplied stack. It is unreachable while `__clone`
+  fails, but must be replaced with a stack-independent unmap/exit trampoline
+  before detached pthreads are enabled. Musl's thread-list lock additionally
+  relies on clear-TID release/wake on exit. User-copy page-table walks do not
+  currently pin pages against concurrent unmap; the getdents offset lock does
+  not solve that separate address-space lifetime prerequisite for CLONE_VM.
