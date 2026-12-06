@@ -426,7 +426,7 @@ syscall_writev(struct interrupt_frame *frame)
 					goto done;
 				}
 			} else {
-				result = fd_write_as(table, frame->rdi, buffer, chunk,
+				result = fd_object_write_as(object, buffer, chunk,
 				    &amount, credentials.effective_uid);
 				if (result == -(int)EAGAIN &&
 				    (unix_socket_is_object(object) || pty_is_object(object) ||
@@ -502,7 +502,7 @@ syscall_readv(struct interrupt_frame *frame)
 			size_t chunk = (size_t)(vectors[i].length - offset);
 			size_t amount = 0;
 			uint64_t old_offset = pipe_is_read_endpoint(object) ? 0 :
-			    fd_get_offset(table, frame->rdi);
+			    fd_object_get_offset(object);
 
 			if (chunk > sizeof(buffer))
 				chunk = sizeof(buffer);
@@ -526,7 +526,7 @@ syscall_readv(struct interrupt_frame *frame)
 					goto done;
 				}
 			} else {
-				result = fd_read(table, frame->rdi, buffer, chunk,
+				result = fd_object_read(object, buffer, chunk,
 				    &amount);
 				if (result == -(int)EAGAIN &&
 				    (unix_socket_is_object(object) || pty_is_object(object) ||
@@ -552,7 +552,7 @@ syscall_readv(struct interrupt_frame *frame)
 			    vmm_active_address_space(), vectors[i].base + offset,
 			    buffer, amount)) {
 				if (!pipe_is_read_endpoint(object))
-					(void)fd_set_offset(table, frame->rdi, old_offset);
+					(void)fd_object_set_offset(object, old_offset);
 				if (received != 0)
 					goto partial;
 				syscall_error(frame, EFAULT);

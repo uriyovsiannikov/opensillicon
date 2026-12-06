@@ -399,9 +399,13 @@ cross-compilation alone is not sufficient.
   references. The old borrowed lookup API has been removed. Blocking pipe,
   socket and audio waits use the stable global readiness channel and release
   their object reference before scheduling. Kernel build and `make musl-check`
-  pass. Open-file offsets are not serialized across simultaneous operations,
-  and object-context locks still need review before enabling `CLONE_VM`; never
-  hold the table spin lock while invoking a potentially blocking operation.
+  pass. Position-dependent reads, writes, directory iteration, seek and
+  append selection now serialize through a per-open-object lock; offsets for
+  non-positioned objects use atomic access. The existing guest duplication
+  check verifies sequential shared-offset behavior through dup variants.
+  Object-context locks and filesystem concurrency across separate opens still
+  need review before enabling `CLONE_VM`; never hold the table spin lock while
+  invoking a potentially blocking operation.
 - Follow-up descriptor lifetime hardening: poll/select acquire and release
   object references for readiness probes; metadata syscalls (flock, fsync,
   fchmod, fchown and fstat) pin their objects; Unix `socketpair` pins both new
@@ -411,5 +415,22 @@ cross-compilation alone is not sufficient.
   network tests because the host echo peers expired before slower guest runs
   reached them. Their timeouts and the overall QEMU test deadline were raised;
   the clean, uninstrumented `make musl-check` then passed, including
-  `MUSL_PASS` and init exit status 0. Concurrent file-offset semantics and
-  object-context synchronization remain open prerequisites for user threads.
+  `MUSL_PASS` and init exit status 0. Concurrent stress coverage remains open
+  because user-thread creation is still disabled.
+- Offset-lock audit on resumption: read/write error and overflow paths release
+  the object lock; readdir overflow also releases its acquired reference.
+  Current VFS and PTY callbacks return synchronously (readiness waits happen
+  outside these callbacks). A non-null seek callback is used conservatively
+  as the serialization criterion, including PTY's ESPIPE callback and VFS
+  device wrappers. This must be revisited if callbacks gain sleeping I/O.
+  This is only per-callback serialization: readv's copy-fault rollback and
+  getdents' before/read/after/rollback sequence still need a transaction that
+  pins one object and protects its position for the whole operation before
+  concurrent user contexts are enabled. Separate-open append atomicity needs
+  vnode-level serialization. VFS flock's context-local lock ownership also
+  remains unsynchronized across callers sharing an open description.
+  Validation after resumption: kernel build and `make musl-check` pass
+  (`MUSL_PASS`, init status 0); `make musl-system-check` passes in 93.6 seconds
+  with KVM/QMP access outside the sandbox. The sandboxed attempt exited before
+  guest boot and is not counted as a guest regression. No concurrent-offset
+  stress result is claimed while user-thread creation remains disabled.

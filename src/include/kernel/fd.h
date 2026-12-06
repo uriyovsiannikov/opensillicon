@@ -52,6 +52,8 @@ struct fd_operations {
 struct fd_object {
 	const struct fd_operations *operations;
 	void *context;
+	/* Serializes position-dependent operations on shared open descriptions. */
+	struct spinlock offset_lock;
 	uint64_t offset;
 	uint32_t references;
 	uint32_t status_flags;
@@ -123,5 +125,7 @@ int fd_object_lookup_at_as(struct fd_object *object, const char *path,
 uint64_t fd_get_offset(const struct fd_table *table, uint64_t descriptor);
 bool fd_set_offset(struct fd_table *table, uint64_t descriptor,
 	uint64_t offset);
+uint64_t fd_object_get_offset(struct fd_object *object);
+bool fd_object_set_offset(struct fd_object *object, uint64_t offset);
 
 #endif
