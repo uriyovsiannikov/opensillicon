@@ -608,3 +608,25 @@ cross-compilation alone is not sufficient.
   PCRE2_STATIC_OK/PCRE2_SYSTEM_PASS. GLib 2.80.5 has been downloaded and checked
   against GNOME's published checksum:
   9f23a9de803c695bbfde7e37d6626b18b9a83869689dd79019bf3ae66c3e6771.
+- Added `make glib`, `glib-smoke`, and `glib-system-check` for static GLib
+  2.80.5 in its own stage prefix, with GLib/GObject/GIO/GModule/GThread and
+  static command-line utilities. Meson is cross-configured for OpenSillicon
+  with isolated target PCRE2/libffi/zlib pkg-config metadata, musl headers,
+  static native startup/linking, and target flags for both C and C++. Linux
+  predefined macros are removed. A first configure exposed host C++ libintl
+  detection; matching C++ target flags eliminated that host contamination.
+  Optional Linux mount/SELinux/xattr facilities, introspection generation,
+  translations and documentation are disabled; assertions/checks remain on.
+  Host build prerequisites include Meson, Ninja, pkg-config, and Python's
+  packaging module (locally unpacked host-tool paths are supported).
+  `make glib-system-check` passes (23.9s): a package installed in OpenSillicon
+  prints GLIB_STATIC_OK after regex, GObject lifetime/data, main-context idle
+  dispatch and GIO memory-stream checks. Its ELF has no interpreter. This is
+  confirmed single-context core functionality, not completed milestones 6/7:
+  pthread/async paths, GDBus, file monitoring, executable libffi closures and
+  static registration for additional GIO backends still need verification.
+  The recipe also passes a fresh Meson-directory build with target-only
+  pkg-config search paths; the rebuilt smoke package again prints
+  GLIB_STATIC_OK in the guest. Host Python packaging 26.4 was unpacked under
+  ignored host-tool storage for this build; no target or host binaries from
+  those tools are included in Git.

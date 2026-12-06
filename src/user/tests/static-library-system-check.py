@@ -10,9 +10,9 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--library", choices=("pcre2", "libffi"), default="pcre2")
+parser.add_argument("--library", choices=("pcre2", "libffi", "glib"), default="pcre2")
 library = parser.parse_args().library
-version = {"pcre2": "10.49", "libffi": "3.4.8"}[library]
+version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5"}[library]
 root = Path(__file__).resolve().parents[3]
 build = root / "src/build"
 output = build / (library + "-system-check")

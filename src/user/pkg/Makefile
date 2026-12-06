@@ -118,6 +118,53 @@ libffi-system-check: libffi-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library libffi
 
+# Modern GLib remains isolated from GTK1/XMMS.
+GLIB_LIBS := $(addprefix $(BUILD_DIR)/glib/stage/usr/lib/,libgio-2.0.a libgmodule-2.0.a libgobject-2.0.a libglib-2.0.a)
+GLIB_READY := $(BUILD_DIR)/glib/.ready
+.PHONY: glib
+glib: $(GLIB_READY)
+
+$(GLIB_READY): src/tools/builders/build_glib.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) src/mk/common.mk
+	sh src/tools/builders/build_glib.sh
+
+GLIB_SMOKE := $(BUILD_DIR)/glib/glib-smoke.elf
+GLIB_SMOKE_STAGE := $(BUILD_DIR)/glib/smoke-stage
+GLIB_SMOKE_PKG := src/tools/pkg/repo/_pkges/glib-smoke-2.80.5.spkg
+$(BUILD_DIR)/glib/glib-smoke.o: src/user/tests/glib-smoke.c \
+		$(GLIB_READY) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/glib/stage/usr/include/glib-2.0 -Isrc/build/glib/stage/usr/lib/glib-2.0/include -c $< -o $@
+
+$(GLIB_SMOKE): $(BUILD_DIR)/glib/glib-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(GLIB_READY) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/glib/glib-smoke.o -Wl,--start-group \
+		$(GLIB_LIBS) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: glib-smoke glib-smoke-package
+glib-smoke: $(GLIB_SMOKE)
+glib-smoke-package: $(GLIB_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(GLIB_SMOKE_STAGE)
+	mkdir -p $(GLIB_SMOKE_STAGE)/usr/bin
+	cp $(GLIB_SMOKE) $(GLIB_SMOKE_STAGE)/usr/bin/glib-smoke
+	$(BUILD_DIR)/pkg/pkg-build glib-smoke 2.80.5 $(GLIB_SMOKE_STAGE) \
+		$(GLIB_SMOKE_PKG) 'GLIB static guest smoke test'
+
+.PHONY: glib-system-check
+glib-system-check: glib-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/glib-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/glib-test-tls/server.key \
+		-out $(BUILD_DIR)/glib-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/glib-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library glib
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
