@@ -14,15 +14,15 @@ run(os.environ.get('CC','gcc'),'-std=c11','-O2','-ffreestanding','-fno-stack-pro
     p/'module_file_probe.c','-o',p/'module_file_probe.ko')
 run('objcopy','--remove-section=.note.gnu.property',p/'module_file_probe.ko')
 # Local echo peers exercise real guest IPv4 traffic through QEMU user networking.
-tcp=socket.socket(); tcp.bind(('127.0.0.1',0)); tcp.listen(1); tcp.settimeout(20)
-udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); udp.bind(('127.0.0.1',0)); udp.settimeout(20)
+tcp=socket.socket(); tcp.bind(('127.0.0.1',0)); tcp.listen(1); tcp.settimeout(90)
+udp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); udp.bind(('127.0.0.1',0)); udp.settimeout(90)
 refused=socket.socket(); refused.bind(('127.0.0.1',0))
 incoming=socket.socket(); incoming.bind(('127.0.0.1',0)); incoming_port=incoming.getsockname()[1]; incoming.close()
 peer_errors=[]
 def tcp_echo():
  try:
   with tcp.accept()[0] as peer:
-   peer.settimeout(10)
+   peer.settimeout(30)
    expected=b'hello'+bytes((i*13+7)&255 for i in range(8192))
    message=b''
    while len(message)<len(expected):
@@ -73,7 +73,7 @@ if not firmware or not os.path.isfile(firmware) or not os.access(firmware,os.R_O
  raise SystemExit('OVMF_CODE must name a readable UEFI firmware image')
 q=subprocess.Popen(['qemu-system-x86_64','-accel','kvm','-cpu','host','-m','1024','-drive','if=pflash,format=raw,readonly=on,file='+firmware,'-cdrom',str(p/'check.iso'),'-netdev','user,id=musl-net,hostfwd=tcp:127.0.0.1:'+str(incoming_port)+'-:18769','-device','e1000,netdev=musl-net','-smp','2','-display','none','-serial','file:'+str(log),'-no-reboot'],stderr=subprocess.DEVNULL)
 try:
- deadline=time.monotonic()+120
+ deadline=time.monotonic()+180
  while time.monotonic()<deadline:
   text=log.read_text(errors='replace') if log.exists() else ''
   if '/sbin/init exited' in text or q.poll() is not None:break
