@@ -26,15 +26,23 @@ compositing and Wayland paths, but do not omit required desktop behavior.
 - `make -j2` succeeds immediately because the default kernel target is already
   up to date. Existing artifacts include `src/build/kernel.elf`, musl static
   libc archives and `src/build/opensillicon-live.iso`.
-- `make musl-system-check` rebuilds the live ISO, then fails before reaching the
-  shell. `system-check.py` hard-codes `-bios /usr/share/OVMF/OVMF_CODE.fd`, but
-  this host only has `/usr/share/qemu/edk2-x86_64-code.fd`. The root Makefile
-  already discovers `OVMF_CODE` and uses pflash. Fix the test launcher to use
-  that same configuration, then rerun the baseline test before relying on it.
+- The first `make musl-system-check` run rebuilt the live ISO but failed before
+  reaching the shell: its QEMU runner hard-coded a missing firmware path. The
+  runner now uses the Makefile-discovered `OVMF_CODE` as a read-only pflash
+  image, and the guest command checks pass.
 - Existing make targets provide `musl-check` and `musl-system-check`; there is
   no general unit-test target. Package integration lives in
   `src/user/pkg/Makefile`, with package recipes under
   `src/tools/pkg/repo/_src`.
+- The first `make musl-check` baseline attempt failed before compiling its
+  guest probe: musl auto-detection suppressed the documented `musl-gcc` wrapper
+  on this musl-based host, and the runner used an absent OVMF path. The build
+  now enables the wrapper explicitly and the probe links the target CRT/libc
+  without host startup/runtime libraries. The test also exposed an empty
+  ncurses terminal fallback table when host `tic`/`infocmp` were absent. The
+  package recipe now builds those build-host tools from the pinned ncurses
+  source and embeds the configured terminal entries. `make musl-check` passes
+  in QEMU, including the libc, process, TTY/ncurses, TCP and UDP probe suite.
 - A current X11 source build reaches TinyX configuration only after libz,
   libfontenc and libXfont. libXfont previously required a host `fontenc.pc`;
   a target-local pkg-config file is now generated from the bundled static
@@ -252,14 +260,18 @@ cross-compilation alone is not sufficient.
   hard-coded firmware path prevented boot. After changing the runner to use
   the exported `OVMF_CODE` as a read-only pflash image, it booted the live ISO
   and all scripted shell, filesystem, networking, package, process-list and
-  syscall checks passed (92 seconds). A current graphical TinyX smoke test is
-  still outstanding.
+  syscall checks passed (92 seconds), including a second pass after the musl
+  wrapper change (92 seconds). `make musl-check` also passes in the standalone
+  QEMU guest. A current graphical TinyX smoke test is still outstanding; the
+  current source build stops because host `autoreconf` is absent.
 - Milestone 2: initial plan drafted; source inspection of every XFCE 4.20.0
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
-- First implementation action completed: system-check now shares firmware
-  discovery with the Makefile and boots using pflash. The current graphical
-  source build is blocked at missing host `autoreconf` after libXfont built.
-  The thread ownership and SMP serialization audit above is complete enough to
-  guide the next design/code step; no kernel thread changes have been made yet.
+- Implemented and verified: both musl guest checks now use the discovered
+  firmware, the static probe links the target sysroot, and ncurses embeds its
+  terminal fallbacks without relying on preinstalled host tic utilities. The
+  current graphical source build is blocked at missing host `autoreconf` after
+  libXfont built. The thread ownership and SMP serialization audit above is
+  complete enough to guide the next design/code step; no kernel thread changes
+  have been made yet.

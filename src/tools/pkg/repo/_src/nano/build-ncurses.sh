@@ -6,6 +6,7 @@ cc=${CC:-gcc}
 port="$root/src/tools/pkg/repo/_src/nano"
 out="$root/src/build/nano"
 src="$out/deps/ncurses-6.5"
+host_tools="$out/ncurses-host"
 mkdir -p "$out/deps" "$out/ncurses"
 exec 9>"$out/.build.lock"
 flock 9
@@ -13,6 +14,22 @@ archive="$port/upstream/deps/ncurses-6.5.tar.gz"
 printf '%s  %s\n' 136d91bc269a9a5785e5f9e980bc76ab57428f604ce3e5a5a90cebc767971cc6 "$archive" | sha256sum -c -
 if [ ! -f "$src/configure" ]; then
 	tar -xzf "$archive" -C "$out/deps"
+fi
+# Target ncurses has its runtime terminfo database disabled, so the target
+# archive embeds the selected terminal entries as a compiled fallback. ncurses
+# requires build-host tic/infocmp programs to generate that table. Build these
+# from the same pinned source instead of silently omitting every fallback when
+# the host lacks ncurses utilities.
+if [ ! -x "$host_tools/progs/tic" ] || [ ! -x "$host_tools/progs/infocmp" ]; then
+	mkdir -p "$host_tools"
+	if [ ! -f "$host_tools/Makefile" ]; then
+		build_component "HOST ncurses configure" "$src/configure" \
+			--prefix=/usr --without-shared --without-tests --without-manpages \
+			--without-cxx --without-cxx-binding --without-ada --without-debug \
+			--disable-widec --with-normal
+	fi
+	build_component "HOST ncurses tools" make -C "$host_tools" \
+		-j"${NANO_JOBS:-4}"
 fi
 # ncurses uses this clock for input deadlines. OpenSillicon provides CLOCK_MONOTONIC.
 clock_header="$src/ncurses/curses.priv.h"
@@ -31,6 +48,7 @@ fi
 cd "$out/ncurses"
 fallbacks=xterm,xterm-256color,screen,screen-256color,vt100,vt220,linux,dumb
 if [ ! -f Makefile ] || [ "$(cat .opensillicon-fallbacks 2>/dev/null || true)" != "$fallbacks" ]; then
+	TIC="$host_tools/progs/tic" INFOCMP="$host_tools/progs/infocmp" \
 	CPPFLAGS="$cppflags" CFLAGS="$cflags" \
 	LDFLAGS="-nostdlib -static -no-pie -Wl,-T,$root/src/user/c_linker.ld $root/src/build/musl/sysroot/lib/crt1.o" \
 	LIBS="$root/src/build/musl/sysroot/lib/libc.a -lgcc" \
