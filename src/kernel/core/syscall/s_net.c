@@ -49,7 +49,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 		break;
 	case SYSCALL_SOCKET_KIND:
 		{
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			if (object == NULL)
 				syscall_error(frame, EBADF);
@@ -61,6 +61,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				frame->rax = OS_SOCKET_KIND_UDP;
 			else
 				syscall_error(frame, ENOTSOCK);
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_SOCKET:
@@ -93,15 +94,17 @@ syscall_net_bsp(struct interrupt_frame *frame)
 	case SYSCALL_UDP_SEND:
 		{
 			uint8_t payload[UDP_SOCKET_PAYLOAD_LIMIT];
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			int result;
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			if (!udp_socket_is_object(object)) {
 				syscall_error(frame, ENOTSOCK);
+				fd_object_put(object);
 				break;
 			}
 			if (frame->rdx > sizeof(payload) ||
@@ -110,6 +113,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			    (size_t)frame->rdx))) {
 				syscall_error(frame, frame->rdx > sizeof(payload) ?
 				    EMSGSIZE : EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			result = udp_socket_send(object, payload, (size_t)frame->rdx);
@@ -117,26 +121,30 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = (uint64_t)result;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_UDP_SENDTO:
 		{
 			struct os_ipv4_endpoint endpoint;
 			uint8_t payload[UDP_SOCKET_PAYLOAD_LIMIT];
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			int result;
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			if (!udp_socket_is_object(object)) {
 				syscall_error(frame, ENOTSOCK);
+				fd_object_put(object);
 				break;
 			}
 			if (frame->rdx > sizeof(payload) || frame->r10 == 0) {
 				syscall_error(frame, frame->rdx > sizeof(payload) ?
 				    EMSGSIZE : EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			if (!vmm_copy_from_user(vmm_active_address_space(), &endpoint,
@@ -145,6 +153,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			    vmm_active_address_space(), payload, frame->rsi,
 			    (size_t)frame->rdx))) {
 				syscall_error(frame, EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			result = udp_socket_sendto(object, &endpoint, payload,
@@ -153,25 +162,29 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = (uint64_t)result;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_UDP_RECVFROM:
 		{
 			struct udp_socket_datagram datagram;
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			int result;
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			if (!udp_socket_is_object(object)) {
 				syscall_error(frame, ENOTSOCK);
+				fd_object_put(object);
 				break;
 			}
 			if (frame->rdx > UDP_SOCKET_PAYLOAD_LIMIT || frame->r10 == 0) {
 				syscall_error(frame, frame->rdx > UDP_SOCKET_PAYLOAD_LIMIT ?
 				    EMSGSIZE : EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			if ((frame->rdx != 0 && !vmm_validate_user_write(
@@ -180,17 +193,22 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			    vmm_active_address_space(), frame->r10,
 			    sizeof(struct os_ipv4_endpoint))) {
 				syscall_error(frame, EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			result = udp_socket_peek(object, &datagram);
-			if (result == -EAGAIN && !fd_object_nonblocking(object))
+			if (result == -EAGAIN && !fd_object_nonblocking(object)) {
+				fd_object_put(object);
 				return process_block_on_channel(frame, fd_readiness_wait_channel());
+			}
 			if (result != 0) {
 				syscall_error(frame, errno_from_kernel(result));
+				fd_object_put(object);
 				return frame;
 			}
 			if (datagram.length > frame->rdx) {
 				syscall_error(frame, EMSGSIZE);
+				fd_object_put(object);
 				break;
 			}
 			if ((datagram.length != 0 && !vmm_copy_to_user(
@@ -199,6 +217,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			    vmm_active_address_space(), frame->r10, &datagram.source,
 			    sizeof(datagram.source))) {
 				syscall_error(frame, EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			result = udp_socket_consume(object);
@@ -206,6 +225,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = datagram.length;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_BIND:
@@ -215,28 +235,32 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				struct os_ipv4_endpoint inet;
 				struct os_unix_address local;
 			} address;
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			bool local = unix_socket_is_object(object);
 			bool tcp = tcp_socket_is_object(object);
 			int result;
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			if (!local && !tcp && !udp_socket_is_object(object)) {
 				syscall_error(frame, ENOTSOCK);
+				fd_object_put(object);
 				break;
 			}
 			if (local ? (frame->rdx < sizeof(address.local.family) + 1 ||
 			    frame->rdx > sizeof(address.local)) :
 			    frame->rdx != sizeof(address.inet)) {
 				syscall_error(frame, EINVAL);
+				fd_object_put(object);
 				break;
 			}
 			if (!vmm_copy_from_user(vmm_active_address_space(), &address,
 			    frame->rsi, (size_t)frame->rdx)) {
 				syscall_error(frame, EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			if (local)
@@ -251,17 +275,20 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				result = number == SYSCALL_BIND ?
 				    udp_socket_bind(object, &address.inet) :
 				    udp_socket_connect(object, &address.inet);
-			if (result == -EINPROGRESS && !fd_object_nonblocking(object))
+			if (result == -EINPROGRESS && !fd_object_nonblocking(object)) {
+				fd_object_put(object);
 				return process_block_on_channel(frame,
 				    fd_readiness_wait_channel());
+			}
 			if (result != 0)
 				syscall_error(frame, errno_from_kernel(result));
 			else
 				frame->rax = 0;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_LISTEN: {
-		struct fd_object *object = fd_object_for_descriptor(
+		struct fd_object *object = fd_object_acquire(
 		    current_fd_table(), frame->rdi);
 		int result;
 		if (object == NULL)
@@ -279,11 +306,12 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, errno_from_kernel(result));
 		else
 			frame->rax = 0;
+		fd_object_put(object);
 		break;
 	}
 	case SYSCALL_ACCEPT: {
 		struct address_space *space = vmm_active_address_space();
-		struct fd_object *object = fd_object_for_descriptor(
+		struct fd_object *object = fd_object_acquire(
 		    current_fd_table(), frame->rdi);
 		union { struct os_sockaddr_in inet; uint16_t family; } peer = {0};
 		struct os_ipv4_endpoint endpoint;
@@ -293,10 +321,12 @@ syscall_net_bsp(struct interrupt_frame *frame)
 		int result;
 		if (object == NULL) {
 			syscall_error(frame, EBADF);
+			fd_object_put(object);
 			break;
 		}
 		if (!local && !tcp) {
 			syscall_error(frame, udp_socket_is_object(object) ? EOPNOTSUPP : ENOTSOCK);
+			fd_object_put(object);
 			break;
 		}
 		if (frame->rsi != 0 &&
@@ -305,6 +335,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 		    (capacity != 0 && !vmm_validate_user_write(space, frame->rsi,
 		    capacity < actual ? capacity : actual)))) {
 			syscall_error(frame, EFAULT);
+			fd_object_put(object);
 			break;
 		}
 		if (local) {
@@ -320,11 +351,14 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				memcpy(peer.inet.address, endpoint.address, sizeof(endpoint.address));
 			}
 		}
-		if (result == -EAGAIN && !fd_object_nonblocking(object))
-			return process_block_on_channel(frame, local ?
-			    unix_socket_wait_channel(object, true) : fd_readiness_wait_channel());
+		if (result == -EAGAIN && !fd_object_nonblocking(object)) {
+			fd_object_put(object);
+			return process_block_on_channel(frame,
+			    fd_readiness_wait_channel());
+		}
 		if (result < 0) {
 			syscall_error(frame, errno_from_kernel(result));
+			fd_object_put(object);
 			break;
 		}
 		if (frame->rsi != 0 &&
@@ -335,10 +369,11 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, EFAULT);
 		} else
 			frame->rax = (uint64_t)result;
+		fd_object_put(object);
 		break;
 	}
 	case SYSCALL_SHUTDOWN: {
-		struct fd_object *object = fd_object_for_descriptor(
+		struct fd_object *object = fd_object_acquire(
 		    current_fd_table(), frame->rdi);
 		int result;
 		if (object == NULL)
@@ -356,6 +391,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, errno_from_kernel(result));
 		else
 			frame->rax = 0;
+		fd_object_put(object);
 		break;
 	}
 	case SYSCALL_GETSOCKOPT: {
@@ -365,7 +401,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			struct os_unix_ucred credential;
 		} value = {0};
 		struct address_space *space = vmm_active_address_space();
-		struct fd_object *object = fd_object_for_descriptor(
+		struct fd_object *object = fd_object_acquire(
 		    current_fd_table(), frame->rdi);
 		uint32_t capacity, copied;
 		size_t actual = sizeof(value), size = sizeof(int);
@@ -376,15 +412,18 @@ syscall_net_bsp(struct interrupt_frame *frame)
 
 		if (object == NULL) {
 			syscall_error(frame, EBADF);
+			fd_object_put(object);
 			break;
 		}
 		if (!tcp && !local && !udp) {
 			syscall_error(frame, ENOTSOCK);
+			fd_object_put(object);
 			break;
 		}
 		if (!vmm_copy_from_user(space, &capacity, frame->r8, sizeof(capacity)) ||
 		    !vmm_validate_user_write(space, frame->r8, sizeof(capacity))) {
 			syscall_error(frame, EFAULT);
+			fd_object_put(object);
 			break;
 		}
 		if (tcp && frame->rsi == OS_SOL_TCP && frame->rdx == OS_TCP_DIAG)
@@ -396,6 +435,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 		copied = capacity < size ? capacity : size;
 		if (copied != 0 && !vmm_validate_user_write(space, frame->r10, copied)) {
 			syscall_error(frame, EFAULT);
+			fd_object_put(object);
 			break;
 		}
 		if (frame->rsi == OS_SOL_SOCKET && (frame->rdx == OS_SO_TYPE ||
@@ -415,6 +455,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			result = -ENOPROTOOPT;
 		if (result != 0) {
 			syscall_error(frame, errno_from_kernel(result));
+			fd_object_put(object);
 			break;
 		}
 		copied = capacity < actual ? capacity : actual;
@@ -423,10 +464,11 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, EFAULT);
 		else
 			frame->rax = 0;
+		fd_object_put(object);
 		break;
 	}
 	case SYSCALL_SETSOCKOPT: {
-		struct fd_object *object = fd_object_for_descriptor(
+		struct fd_object *object = fd_object_acquire(
 		    current_fd_table(), frame->rdi);
 		bool tcp = tcp_socket_is_object(object);
 		bool local = unix_socket_is_object(object);
@@ -452,6 +494,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 			syscall_error(frame, errno_from_kernel(result));
 		else
 			frame->rax = 0;
+		fd_object_put(object);
 		break;
 	}
 	case SYSCALL_GETSOCKNAME:
@@ -461,7 +504,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				struct os_ipv4_endpoint inet;
 				struct os_unix_address local;
 			} address;
-			struct fd_object *object = fd_object_for_descriptor(
+			struct fd_object *object = fd_object_acquire(
 			    current_fd_table(), frame->rdi);
 			bool peer = number == SYSCALL_GETPEERNAME;
 			size_t length = sizeof(address.inet);
@@ -469,6 +512,7 @@ syscall_net_bsp(struct interrupt_frame *frame)
 
 			if (object == NULL) {
 				syscall_error(frame, EBADF);
+				fd_object_put(object);
 				break;
 			}
 			if (unix_socket_is_object(object))
@@ -482,15 +526,18 @@ syscall_net_bsp(struct interrupt_frame *frame)
 				result = -ENOTSOCK;
 			if (result != 0) {
 				syscall_error(frame, errno_from_kernel(result));
+				fd_object_put(object);
 				break;
 			}
 			size_t amount = frame->rdx < length ? (size_t)frame->rdx : length;
 			if (amount != 0 && !vmm_copy_to_user(vmm_active_address_space(),
 			    frame->rsi, &address, amount)) {
 				syscall_error(frame, EFAULT);
+				fd_object_put(object);
 				break;
 			}
 			frame->rax = length;
+			fd_object_put(object);
 		}
 		break;
 	case SYSCALL_ICMP_ECHO:
