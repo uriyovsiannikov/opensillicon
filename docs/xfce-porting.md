@@ -277,8 +277,9 @@ cross-compilation alone is not sufficient.
   umask and non-`CLOEXEC` descriptors, updates credentials/name and replaces
   the address space only after the new image activates. Last-reference teardown
   releases group-owned resources. The current reference count still has one
-  holder because user-thread creation and resource sharing are not implemented;
-  signal state and parent/child relations also remain on the execution context.
+  holder because user-thread creation and resource sharing are not implemented.
+  Signal action dispositions now live in the group; pending signals, blocked
+  masks, signal frames and parent/child relations remain on execution contexts.
   `make src/build/kernel.elf` and `make musl-system-check` pass after these
   changes; the latter completed shell, fork/exec, descriptor, filesystem and
   networking checks in 92.2 seconds. No pthread behavior is enabled.
@@ -344,6 +345,13 @@ cross-compilation alone is not sufficient.
   and process-facing PID reporting/lookup (`ps`, `kill`, `waitpid`, parent
   wakeup) uses the process-group PID. TID and PID currently have the same
   numeric value because user thread creation is still disabled. The musl guest
-  check now verifies `gettid()==getpid()` for init and after `fork`; `make
-  musl-check` passes. `exit`/`exit_group`, clear-TID registration, per-thread
+  check now verifies `gettid()==getpid()` for init and after `fork`;
+  `make musl-check` passes. `exit`/`exit_group`, clear-TID registration, per-thread
   join/reap, and process-wide descriptor teardown semantics are still open.
+- Signal state is now split along its process/thread ownership boundary: action
+  dispositions are stored in the process group and protected by the existing
+  signal lock, while pending bits, blocked masks and delivery frames stay on
+  each execution context. `fork` copies dispositions into its new group and
+  copies the caller's mask without pending signals; `exec` resets caught
+  dispositions while preserving ignored dispositions. Kernel build and
+  `make musl-check` pass, including the existing signal, fork and exec checks.

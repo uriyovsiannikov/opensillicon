@@ -73,6 +73,7 @@ struct process_group {
 	uint32_t references;
 	uint64_t pid;
 	char name[OS_PROCESS_NAME_SIZE];
+	struct os_signal_actions signal_actions;
 	struct os_credentials credentials;
 	uint32_t file_creation_mask;
 	struct fd_table descriptors;
@@ -180,7 +181,7 @@ signal_pending_locked(const struct process *process)
 		    os_signal_valid(signo) &&
 		    (signo == OS_SIGKILL ||
 		    ((process->signals.blocked & (1ULL << signo)) == 0 &&
-		    process->signals.actions[signo].handler != OS_SIGNAL_IGNORE)))
+		    process->group->signal_actions.actions[signo].handler != OS_SIGNAL_IGNORE)))
 			return true;
 	}
 	return false;
@@ -1413,7 +1414,7 @@ process_kill(uint64_t pid, unsigned int signo)
 				return 0;
 			uint64_t flags = spinlock_lock_irqsave(&signal_lock);
 			if (signo != OS_SIGKILL &&
-			    process->signals.actions[signo].handler ==
+			    process->group->signal_actions.actions[signo].handler ==
 			    OS_SIGNAL_IGNORE) {
 				spinlock_unlock_irqrestore(&signal_lock, flags);
 				return 0;
@@ -1520,7 +1521,7 @@ process_sigaction(struct interrupt_frame *frame, unsigned int signo,
 		}
 	}
 	uint64_t flags = spinlock_lock_irqsave(&signal_lock);
-	old_action = process->signals.actions[signo];
+	old_action = process->group->signal_actions.actions[signo];
 	if (old_address != 0 && !vmm_copy_to_user(process->group->address_space,
 	    old_address, &old_action, sizeof(struct os_signal_action))) {
 		spinlock_unlock_irqrestore(&signal_lock, flags);
@@ -1528,7 +1529,8 @@ process_sigaction(struct interrupt_frame *frame, unsigned int signo,
 		return frame;
 	}
 	if (new_address != 0)
-		(void)os_signal_set_action(&process->signals, signo, &new_action, NULL);
+		(void)os_signal_set_action(&process->group->signal_actions, signo,
+		    &new_action, NULL);
 	spinlock_unlock_irqrestore(&signal_lock, flags);
 	frame->rax = 0;
 	*error = 0;
@@ -1576,7 +1578,7 @@ process_prepare_user_return(struct interrupt_frame *frame)
 		uint64_t flags = spinlock_lock_irqsave(&signal_lock);
 		signo = os_signal_take(&current_process->signals);
 		if (signo != 0)
-			action = current_process->signals.actions[signo];
+			action = current_process->group->signal_actions.actions[signo];
 		spinlock_unlock_irqrestore(&signal_lock, flags);
 		if (signo == 0)
 			return frame;
@@ -1636,7 +1638,8 @@ process_prepare_user_return(struct interrupt_frame *frame)
 				current_process->signals.blocked |= 1ULL << signo;
 			current_process->signals.blocked &= ~((1ULL << OS_SIGKILL) | (1ULL << OS_SIGSTOP));
 			if ((action.flags & OS_SA_RESETHAND) != 0)
-				current_process->signals.actions[signo] = (struct os_signal_action){0};
+				current_process->group->signal_actions.actions[signo] =
+				    (struct os_signal_action){0};
 			spinlock_unlock_irqrestore(&signal_lock, signal_flags);
 			current_process->signal_depth++;
 			context->restorer = action.restorer;
@@ -1764,6 +1767,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->tls = process_tls_from_plan(&root->group->loaded_image->plan);
 	root->saved_frame = NULL;
 	os_signal_state_init(&root->signals);
+	os_signal_actions_init(&root->group->signal_actions);
 	root->signal_depth = 0;
 	root->initial_user_stack = PROCESS_STACK_TOP;
 	root->user_fs_base = 0;
@@ -1977,6 +1981,10 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->initial_user_stack = current_process->initial_user_stack;
 	child->user_fs_base = current_process->user_fs_base;
 	os_signal_fork_state(&current_process->signals, &child->signals);
+	uint64_t signal_flags = spinlock_lock_irqsave(&signal_lock);
+	os_signal_fork_actions(&current_process->group->signal_actions,
+	    &child->group->signal_actions);
+	spinlock_unlock_irqrestore(&signal_lock, signal_flags);
 	child->signal_depth = current_process->signal_depth;
 	for (i = 0; i < child->signal_depth; i++)
 		child->signal_stack[i] = current_process->signal_stack[i];
@@ -2050,6 +2058,11 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	for (size_t i = 0; i < sizeof(replacement_group->current_directory); i++)
 		replacement_group->current_directory[i] =
 		    old_group->current_directory[i];
+	uint64_t signal_flags = spinlock_lock_irqsave(&signal_lock);
+	os_signal_fork_actions(&old_group->signal_actions,
+	    &replacement_group->signal_actions);
+	os_signal_exec_actions(&replacement_group->signal_actions);
+	spinlock_unlock_irqrestore(&signal_lock, signal_flags);
 	if (!fd_table_clone(&replacement_group->descriptors,
 	    &old_group->descriptors)) {
 		process_group_release(replacement_group);
@@ -2078,7 +2091,6 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	arch_fpu_restore(process->fpu_state);
 	process_group_release(old_group);
 	process->initial_user_stack = stack_top;
-	os_signal_exec_state(&process->signals);
 	process->signal_depth = 0;
 	process->block_reason = PROCESS_BLOCK_NONE;
 	process->local_syscall_pending = false;
@@ -2392,7 +2404,7 @@ process_timer_wakeup(uint64_t ticks)
 		    ticks >= process->real_timer_deadline) {
 			bool notify;
 			uint64_t flags = spinlock_lock_irqsave(&signal_lock);
-			notify = process->signals.actions[OS_SIGALRM].handler !=
+				notify = process->group->signal_actions.actions[OS_SIGALRM].handler !=
 			    OS_SIGNAL_IGNORE;
 			if (notify)
 				(void)os_signal_queue(&process->signals, OS_SIGALRM);
@@ -2489,8 +2501,8 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 	if (parent != NULL && parent->state != PROCESS_ZOMBIE) {
 		bool notify;
 		uint64_t flags = spinlock_lock_irqsave(&signal_lock);
-		notify = parent->signals.actions[OS_SIGCHLD].handler !=
-		    OS_SIGNAL_DEFAULT && parent->signals.actions[OS_SIGCHLD].handler !=
+		notify = parent->group->signal_actions.actions[OS_SIGCHLD].handler !=
+		    OS_SIGNAL_DEFAULT && parent->group->signal_actions.actions[OS_SIGCHLD].handler !=
 		    OS_SIGNAL_IGNORE;
 		if (notify)
 			(void)os_signal_queue(&parent->signals, OS_SIGCHLD);

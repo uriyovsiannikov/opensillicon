@@ -5,12 +5,17 @@
 void
 os_signal_state_init(struct os_signal_state *state)
 {
-	unsigned int i;
-
 	state->pending = 0;
 	state->blocked = 0;
+}
+
+void
+os_signal_actions_init(struct os_signal_actions *actions)
+{
+	unsigned int i;
+
 	for (i = 0; i < OS_SIGNAL_COUNT; i++)
-		state->actions[i] = (struct os_signal_action){0};
+		actions->actions[i] = (struct os_signal_action){0};
 }
 
 bool
@@ -53,15 +58,15 @@ os_signal_action_valid(unsigned int signo,
 }
 
 bool
-os_signal_set_action(struct os_signal_state *state, unsigned int signo,
+os_signal_set_action(struct os_signal_actions *actions, unsigned int signo,
 	const struct os_signal_action *action,
 	struct os_signal_action *previous)
 {
-	if (state == NULL || !os_signal_action_valid(signo, action))
+	if (actions == NULL || !os_signal_action_valid(signo, action))
 		return false;
 	if (previous != NULL)
-		*previous = state->actions[signo];
-	state->actions[signo] = *action;
+		*previous = actions->actions[signo];
+	actions->actions[signo] = *action;
 	return true;
 }
 
@@ -113,21 +118,25 @@ void
 os_signal_fork_state(const struct os_signal_state *parent,
 	struct os_signal_state *child)
 {
-	unsigned int i;
-
 	child->pending = 0;
 	child->blocked = parent->blocked;
-	for (i = 0; i < OS_SIGNAL_COUNT; i++)
+}
+
+void
+os_signal_fork_actions(const struct os_signal_actions *parent,
+	struct os_signal_actions *child)
+{
+	for (unsigned int i = 0; i < OS_SIGNAL_COUNT; i++)
 		child->actions[i] = parent->actions[i];
 }
 
 void
-os_signal_exec_state(struct os_signal_state *state)
+os_signal_exec_actions(struct os_signal_actions *actions)
 {
 	unsigned int i;
 
 	for (i = 0; i < OS_SIGNAL_COUNT; i++) {
-		if (state->actions[i].handler != OS_SIGNAL_IGNORE)
-			state->actions[i] = (struct os_signal_action){0};
+		if (actions->actions[i].handler != OS_SIGNAL_IGNORE)
+			actions->actions[i] = (struct os_signal_action){0};
 	}
 }
