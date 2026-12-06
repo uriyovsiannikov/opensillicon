@@ -73,31 +73,46 @@ os_signal_set_action(struct os_signal_actions *actions, unsigned int signo,
 bool
 os_signal_queue(struct os_signal_state *state, unsigned int signo)
 {
-	if (state == NULL || !os_signal_valid(signo))
+	if (state == NULL)
 		return false;
-	state->pending |= 1ULL << signo;
+	return os_signal_queue_pending(&state->pending, signo);
+}
+
+bool
+os_signal_queue_pending(uint64_t *pending, unsigned int signo)
+{
+	if (pending == NULL || !os_signal_valid(signo))
+		return false;
+	*pending |= 1ULL << signo;
 	return true;
 }
 
 unsigned int
-os_signal_take(struct os_signal_state *state)
+os_signal_take_pending(uint64_t *pending, uint64_t blocked)
 {
 	unsigned int i;
 
-	if (state == NULL)
+	if (pending == NULL)
 		return 0;
 	for (i = 0; i < OS_SIGNAL_COUNT; i++) {
 		unsigned int signo = i == 0 ? OS_SIGKILL : i;
 		uint64_t bit = 1ULL << signo;
 
-		if ((state->pending & bit) != 0 &&
-		    (signo == OS_SIGKILL || (state->blocked & bit) == 0) &&
+		if ((*pending & bit) != 0 &&
+		    (signo == OS_SIGKILL || (blocked & bit) == 0) &&
 		    os_signal_valid(signo)) {
-			state->pending &= ~bit;
+			*pending &= ~bit;
 			return signo;
 		}
 	}
 	return 0;
+}
+
+unsigned int
+os_signal_take(struct os_signal_state *state)
+{
+	return state == NULL ? 0 :
+	    os_signal_take_pending(&state->pending, state->blocked);
 }
 
 bool

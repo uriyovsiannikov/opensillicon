@@ -39,6 +39,8 @@ bool os_signal_set_action(struct os_signal_actions *actions, unsigned int signo,
 	struct os_signal_action *previous);
 bool os_signal_queue(struct os_signal_state *state, unsigned int signo);
 unsigned int os_signal_take(struct os_signal_state *state);
+bool os_signal_queue_pending(uint64_t *pending, unsigned int signo);
+unsigned int os_signal_take_pending(uint64_t *pending, uint64_t blocked);
 bool os_signal_user_stack(uint64_t interrupted_rsp, uint64_t *handler_rsp);
 void os_signal_fork_state(const struct os_signal_state *parent,
 	struct os_signal_state *child);

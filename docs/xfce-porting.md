@@ -57,10 +57,11 @@ compositing and Wayland paths, but do not omit required desktop behavior.
 - The OS uses a vendored musl libc and a syscall translation layer in
   `src/user/thirdparty/musl/opensillicon/overlay/`. `__clone` explicitly
   returns `ENOSYS`; musl's normal pthread implementation also needs futex wait
-  and wake operations. `set_tid_address` currently returns the process ID and
-  is explicitly single-thread-only.
-- Kernel `process` objects own address spaces, descriptor tables, signal state,
-  and FS-base TLS. `fork` clones the address space; there is no user thread
+  and wake operations. `set_tid_address` returns the current TID but does not
+  yet register a clear-TID address and remains single-thread-only.
+- Kernel `process` objects own FS-base TLS and per-context execution state;
+  their process groups own address spaces and descriptor tables. `fork` clones
+  the address space; there is no user thread
   representation or shared-address-space thread creation yet. The kernel does
   have SMP scheduling and kernel threads, which are not substitutes for user
   threads. Thread exit, joinability, TLS, signals and fork/exec behavior must be
@@ -88,16 +89,19 @@ compositing and Wayland paths, but do not omit required desktop behavior.
 
 ### User-thread design constraints found in kernel source
 
-The current `struct process` is both a scheduler execution context and a
-process-wide resource container. Its fields divide as follows:
+The current `struct process` is both a scheduler execution context and (for
+some fields still awaiting migration) a process-wide resource container. The
+implemented and remaining ownership divides as follows:
 
 - Per-execution state: saved interrupt frame, kernel stack, FPU state, FS base
   and TLS, scheduler state/CPU slice, local wait/retry state, signal mask and
   alternate signal stack, nanosleep state, and thread-clear-TID address.
-- Process-group state: address space and loaded ELF image, PID/name, credentials
-  and umask, working directory, descriptor table, signal dispositions and
-  process-pending signals, interval timers, parent/child relation and waitable
-  exit status.
+- Implemented process-group state: address space and loaded ELF image, PID/name,
+  credentials and umask, working directory, descriptor table, signal
+  dispositions and process-pending signals.
+- Still stored per execution context: interval timers, parent/child relation
+  and waitable exit status. These need explicit process-wide ownership before
+  thread creation.
 
 This split is required before adding `CLONE_VM` semantics. A small thread-only
 change that merely aliases `address_space` would double-destroy it at reap,
@@ -278,8 +282,9 @@ cross-compilation alone is not sufficient.
   the address space only after the new image activates. Last-reference teardown
   releases group-owned resources. The current reference count still has one
   holder because user-thread creation and resource sharing are not implemented.
-  Signal action dispositions now live in the group; pending signals, blocked
-  masks, signal frames and parent/child relations remain on execution contexts.
+  Signal action dispositions and process-directed pending signals now live in
+  the group; thread-directed pending signals, blocked masks, signal frames and
+  parent/child relations remain on execution contexts.
   `make src/build/kernel.elf` and `make musl-system-check` pass after these
   changes; the latter completed shell, fork/exec, descriptor, filesystem and
   networking checks in 92.2 seconds. No pthread behavior is enabled.
@@ -349,9 +354,14 @@ cross-compilation alone is not sufficient.
   `make musl-check` passes. `exit`/`exit_group`, clear-TID registration, per-thread
   join/reap, and process-wide descriptor teardown semantics are still open.
 - Signal state is now split along its process/thread ownership boundary: action
-  dispositions are stored in the process group and protected by the existing
-  signal lock, while pending bits, blocked masks and delivery frames stay on
-  each execution context. `fork` copies dispositions into its new group and
-  copies the caller's mask without pending signals; `exec` resets caught
-  dispositions while preserving ignored dispositions. Kernel build and
-  `make musl-check` pass, including the existing signal, fork and exec checks.
+  dispositions and process-directed pending bits are stored in the process
+  group and protected by the existing signal lock, while thread-directed
+  pending bits, blocked masks and delivery frames stay on each execution
+  context. `kill`, `SIGALRM` and `SIGCHLD` queue process-directed signals;
+  delivery checks each context's mask and wakeup visits all contexts in the
+  target group. `fork` copies dispositions into its new group and copies the
+  caller's mask without pending signals; `exec` preserves process-pending
+  signals and resets caught dispositions while preserving ignored ones. Kernel
+  build and `make musl-check` pass, including the existing signal, fork and
+  exec checks. Group interval timers and child/wait ownership still need to
+  move off individual contexts before multithreaded processes are correct.
