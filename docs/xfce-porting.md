@@ -268,6 +268,14 @@ cross-compilation alone is not sufficient.
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
+- Latest GUI-smoke attempt: `make live-iso PKG_CA_CERT=src/build/pkg-test-tls/ca.pem`
+  succeeds, and the host-side HTTPS package index responds with HTTP 200. The
+  QEMU guest reaches the shell, but this run has no DHCP lease (`ifconfig` says
+  IPv4 configuration pending; `ping 10.15.3.2` reports no route), so it cannot
+  fetch/install the already-built `twm` package for a graphical check. This
+  does not confirm whether the blank xterm in the user screenshot is an input
+  path issue; resolve guest networking or stage the package into the test root,
+  then capture a QMP screenshot before diagnosing xterm further.
 - Implemented and verified: both musl guest checks now use the discovered
   firmware, the static probe links the target sysroot, and ncurses embeds its
   terminal fallbacks without relying on preinstalled host tic utilities. The
