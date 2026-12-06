@@ -268,6 +268,17 @@ cross-compilation alone is not sufficient.
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
 - Milestones 3-19: not complete.
+- PCRE2 10.49 is now built as an OpenSillicon-targeted static 8-bit library
+  with Unicode enabled, JIT/16-bit/32-bit support disabled, and installed into
+  an isolated build prefix with its headers and `libpcre2-8.pc`. The pinned
+  upstream release URL is
+  `https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2`
+  (SHA-256 `53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384`).
+  `make pcre2-system-check` builds a static guest smoke package, creates an
+  isolated test CA and HTTPS repository, boots the live ISO in QEMU, installs
+  the package, and runs its ASCII-capture and UTF/UCP Cyrillic `\p{L}` checks.
+  The in-guest test passes with `PCRE2_SYSTEM_PASS`. Milestone 6 remains open
+  until libffi/GLib/GIO are ported and exercised.
 - Milestone 1 graphical smoke now passes. After waiting for the guest's DHCP
   lease, `pkg update` fetched the one-package HTTPS index and `pkg add twm`
   installed the static TinyX/twm/xterm/feh package. `startx` launched TinyX,

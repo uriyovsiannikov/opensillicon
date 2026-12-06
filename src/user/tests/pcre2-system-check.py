@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Exercise the static PCRE2 package in a real OpenSillicon QEMU guest."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[3]
+build = root / "src/build"
+output = build / "pcre2-system-check"
+output.mkdir(parents=True, exist_ok=True)
+log = output / "serial.log"
+log.unlink(missing_ok=True)
+firmware = os.environ.get("OVMF_CODE")
+if not firmware or not Path(firmware).is_file():
+    raise SystemExit("OVMF_CODE must name a readable UEFI firmware image")
+qemu = os.environ.get("QEMU", "qemu-system-x86_64")
+cert = build / "pcre2-test-tls/ca.pem"
+key = build / "pcre2-test-tls/server.key"
+server = subprocess.Popen([
+    str(build / "pkg/pkg-server"), "--repo", str(root / "src/tools/pkg/repo"),
+    "--bind", "0.0.0.0", "--port", "8443", "--cert", str(cert),
+    "--key", str(key),
+], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def wait_for(process, expected, offset=0, timeout=60):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        text = log.read_text(errors="replace") if log.exists() else ""
+        if expected in text[offset:]:
+            return text
+        if process.poll() is not None:
+            raise RuntimeError(f"QEMU stopped while waiting for {expected!r}:\n{text[-4000:]}")
+        time.sleep(0.1)
+    raise TimeoutError(f"Missing {expected!r}:\n{text[-4000:]}")
+
+
+try:
+    with tempfile.TemporaryDirectory(prefix="pcre2-qmp-") as temporary:
+        qmp_path = str(Path(temporary) / "qmp.sock")
+        q = subprocess.Popen([
+            qemu, "-accel", "kvm", "-machine", "q35", "-cpu", "host",
+            "-m", "1024", "-smp", "2", "-drive",
+            f"if=pflash,format=raw,readonly=on,file={firmware}",
+            "-cdrom", str(build / "opensillicon-live.iso"),
+            "-netdev", "user,id=net0,net=10.15.3.0/24,host=10.15.3.2,dhcpstart=10.15.3.15",
+            "-device", "e1000,netdev=net0", "-display", "none", "-serial",
+            "file:" + str(log), "-qmp", f"unix:{qmp_path},server=on,wait=off",
+            "-no-reboot",
+        ], stderr=subprocess.PIPE)
+        try:
+            wait_for(q, "/% ")
+            with socket.socket(socket.AF_UNIX) as control:
+                control.settimeout(5)
+                control.connect(qmp_path)
+                stream = control.makefile("rwb", buffering=0)
+                stream.readline()
+
+                def qmp(command, arguments=None):
+                    request = {"execute": command, "arguments": arguments or {}}
+                    stream.write((json.dumps(request) + "\n").encode())
+                    while True:
+                        response = json.loads(stream.readline())
+                        if "return" in response:
+                            return response["return"]
+                        if "error" in response:
+                            raise RuntimeError(response)
+
+                qmp("qmp_capabilities")
+
+                def type_command(command):
+                    for character in command + "\n":
+                        key_name = {
+                            " ": "spc", "\n": "ret", "/": "slash",
+                            ":": "shift-semicolon", ".": "dot",
+                            "-": "minus", "_": "shift-minus",
+                        }.get(character, character)
+                        if "A" <= character <= "Z":
+                            key_name = "shift-" + character.lower()
+                        qmp("human-monitor-command", {
+                            "command-line": "sendkey " + key_name + " 1"
+                        })
+                        time.sleep(0.035)
+
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    offset = len(log.read_text(errors="replace"))
+                    type_command("ifconfig")
+                    try:
+                        wait_for(q, "inet 10.15.3.", offset, 4)
+                        break
+                    except TimeoutError:
+                        continue
+                else:
+                    raise TimeoutError("guest did not acquire its DHCP lease")
+
+                type_command("doas /bin/pkg repo https://10.15.3.2:8443")
+                offset = len(log.read_text(errors="replace"))
+                type_command("doas /bin/pkg update")
+                wait_for(q, "Repository updated:", offset, 60)
+                offset = len(log.read_text(errors="replace"))
+                type_command("doas /bin/pkg add pcre2-smoke")
+                wait_for(q, "Installed pcre2-smoke 10.49", offset, 60)
+                offset = len(log.read_text(errors="replace"))
+                type_command("pcre2-smoke")
+                wait_for(q, "PCRE2_STATIC_OK", offset, 30)
+                wait_for(q, "/# ", offset, 30)
+                print("PCRE2_SYSTEM_PASS: static ASCII and UTF/UCP regex execution")
+        finally:
+            q.terminate()
+            try:
+                q.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                q.kill()
+                q.wait()
+finally:
+    server.terminate()
+    try:
+        server.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()

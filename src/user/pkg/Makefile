@@ -25,6 +25,53 @@ $(BUILD_DIR)/mbedtls/.pkg-ready: $(LIBC_ARCHIVE)
 $(BUILD_DIR)/mbedtls-host/.pkg-ready:
 	sh src/tools/builders/build_mbedtls.sh host
 
+# PCRE2 is GLib's regular expression engine. Keep only the 8-bit static
+# library required by GLib; executable JIT mappings are not used on this OS.
+PCRE2_ARCHIVE := $(BUILD_DIR)/pcre2/lib/libpcre2-8.a
+.PHONY: pcre2
+pcre2: $(PCRE2_ARCHIVE)
+
+$(PCRE2_ARCHIVE): src/tools/builders/build_pcre2.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) src/mk/common.mk
+	sh src/tools/builders/build_pcre2.sh
+
+PCRE2_SMOKE := $(BUILD_DIR)/pcre2/pcre2-smoke.elf
+PCRE2_SMOKE_STAGE := $(BUILD_DIR)/pcre2/smoke-stage
+PCRE2_SMOKE_PKG := src/tools/pkg/repo/_pkges/pcre2-smoke-10.49.spkg
+$(BUILD_DIR)/pcre2/pcre2-smoke.o: src/user/tests/pcre2-smoke.c \
+		$(PCRE2_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/pcre2/stage/usr/include -c $< -o $@
+
+$(PCRE2_SMOKE): $(BUILD_DIR)/pcre2/pcre2-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(PCRE2_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/pcre2/pcre2-smoke.o -Wl,--start-group \
+		$(PCRE2_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: pcre2-smoke pcre2-smoke-package
+pcre2-smoke: $(PCRE2_SMOKE)
+pcre2-smoke-package: $(PCRE2_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(PCRE2_SMOKE_STAGE)
+	mkdir -p $(PCRE2_SMOKE_STAGE)/usr/bin
+	cp $(PCRE2_SMOKE) $(PCRE2_SMOKE_STAGE)/usr/bin/pcre2-smoke
+	$(BUILD_DIR)/pkg/pkg-build pcre2-smoke 10.49 $(PCRE2_SMOKE_STAGE) \
+		$(PCRE2_SMOKE_PKG) 'PCRE2 static guest smoke test'
+
+.PHONY: pcre2-system-check
+pcre2-system-check: pcre2-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/pcre2-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/pcre2-test-tls/server.key \
+		-out $(BUILD_DIR)/pcre2-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/pcre2-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/pcre2-system-check.py
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
