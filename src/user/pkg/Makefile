@@ -211,6 +211,73 @@ pixman-system-check: pixman-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library pixman
 
+X11_PREFIX ?= $(BUILD_DIR)/x11/prefix
+
+# Target font discovery and matching for Cairo/Pango.
+EXPAT_ARCHIVE := $(BUILD_DIR)/expat/stage/usr/lib/libexpat.a
+.PHONY: expat
+expat: $(EXPAT_ARCHIVE)
+$(EXPAT_ARCHIVE): src/tools/builders/build_expat.sh $(LIBC_ARCHIVE) \
+		$(shell find src/tools/pkg/repo/_src/netsurf/deps/expat -type f)
+	sh src/tools/builders/build_expat.sh
+
+# Reuse the existing PNG/FreeType recipe without building X11 applications.
+$(X11_PREFIX)/lib/libfreetype.a: $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
+		src/tools/builders/build_feh.sh
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH sh src/tools/builders/build_feh.sh font-libraries
+
+FONTCONFIG_ARCHIVE := $(BUILD_DIR)/fontconfig/lib/libfontconfig.a
+.PHONY: fontconfig
+fontconfig: $(FONTCONFIG_ARCHIVE)
+
+$(FONTCONFIG_ARCHIVE): src/tools/builders/build_fontconfig.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) $(EXPAT_ARCHIVE) $(X11_PREFIX)/lib/libfreetype.a src/mk/common.mk
+	sh src/tools/builders/build_fontconfig.sh
+
+FONTCONFIG_SMOKE := $(BUILD_DIR)/fontconfig/fontconfig-smoke.elf
+FONTCONFIG_SMOKE_STAGE := $(BUILD_DIR)/fontconfig/smoke-stage
+FONTCONFIG_SMOKE_PKG := src/tools/pkg/repo/_pkges/fontconfig-smoke-2.15.0.spkg
+$(BUILD_DIR)/fontconfig/fontconfig-smoke.o: src/user/tests/fontconfig-smoke.c \
+		$(FONTCONFIG_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/fontconfig/stage/usr/include -c $< -o $@
+
+$(FONTCONFIG_SMOKE): $(BUILD_DIR)/fontconfig/fontconfig-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(FONTCONFIG_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/fontconfig/fontconfig-smoke.o -Wl,--start-group \
+		$(FONTCONFIG_ARCHIVE) $(EXPAT_ARCHIVE) $(X11_PREFIX)/lib/libfreetype.a $(X11_PREFIX)/lib/libpng16.a $(LIBZ_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: fontconfig-smoke fontconfig-smoke-package
+fontconfig-smoke: $(FONTCONFIG_SMOKE)
+fontconfig-smoke-package: $(FONTCONFIG_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(FONTCONFIG_SMOKE_STAGE)
+	mkdir -p $(FONTCONFIG_SMOKE_STAGE)/usr/bin
+	cp $(FONTCONFIG_SMOKE) $(FONTCONFIG_SMOKE_STAGE)/usr/bin/fontconfig-smoke
+	mkdir -p $(FONTCONFIG_SMOKE_STAGE)/usr/share/fontconfig-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		$(FONTCONFIG_SMOKE_STAGE)/usr/share/fontconfig-smoke/
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt \
+		$(FONTCONFIG_SMOKE_STAGE)/usr/share/fontconfig-smoke/
+	cp src/build/fontconfig/source/COPYING $(FONTCONFIG_SMOKE_STAGE)/usr/share/fontconfig-smoke/Fontconfig-COPYING
+	cp src/tools/pkg/repo/_src/netsurf/deps/expat/COPYING $(FONTCONFIG_SMOKE_STAGE)/usr/share/fontconfig-smoke/Expat-COPYING
+	$(BUILD_DIR)/pkg/pkg-build fontconfig-smoke 2.15.0 $(FONTCONFIG_SMOKE_STAGE) \
+		$(FONTCONFIG_SMOKE_PKG) 'FONTCONFIG static guest smoke test'
+
+.PHONY: fontconfig-system-check
+fontconfig-system-check: fontconfig-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/fontconfig-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/fontconfig-test-tls/server.key \
+		-out $(BUILD_DIR)/fontconfig-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/fontconfig-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library fontconfig
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
@@ -260,7 +327,6 @@ DOOM_BUILD_DIR := $(BUILD_DIR)/doom
 DOOM_RESX ?= 320
 DOOM_RESY ?= 200
 
-X11_PREFIX ?= $(BUILD_DIR)/x11/prefix
 
 DOOM_VENDOR_SOURCES := dummy am_map doomdef doomstat dstrings d_event d_items \
 	d_iwad d_loop d_main d_mode d_net f_finale f_wipe g_game hu_lib hu_stuff \

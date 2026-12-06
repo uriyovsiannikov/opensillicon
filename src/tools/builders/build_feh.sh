@@ -3,6 +3,13 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 . "$root/src/tools/builders/build_helpers.sh"
+# The full X11 driver holds this same lock; the library-only entry point
+# must also serialize access to its shared configure/build directories.
+if [ "${1:-full}" = font-libraries ]; then
+    mkdir -p "$root/src/build/x11"
+    exec 9>"$root/src/build/x11/.build.lock"
+    flock 9
+fi
 prefix="$root/src/build/x11/prefix"
 cc=${CC:-gcc}
 build_triplet=$(sh "$root/src/tools/pkg/repo/_src/twm/deps/libX11/config.guess")
@@ -31,6 +38,10 @@ build_component "LIB FreeType configure" cmake -S "$root/src/tools/pkg/repo/_src
     -DFT_DISABLE_PNG=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON
 build_component "LIB FreeType" cmake --build "$root/src/build/x11/freetype" -j2
 build_component "LIB FreeType install" cmake --install "$root/src/build/x11/freetype"
+# Other static graphics ports need these libraries without building feh/X11 apps.
+if [ "${1:-full}" = font-libraries ]; then
+    exit 0
+fi
 
 build_component "LIB JPEG configure" cmake -S "$root/src/tools/pkg/repo/_src/twm/deps/libjpeg-turbo" -B "$root/src/build/x11/jpeg-static" \
     -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \

@@ -642,3 +642,25 @@ cross-compilation alone is not sufficient.
   445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb.
   Existing FreeType/PNG/X11 archives can be reused; Fontconfig and its XML
   dependency must be staged before enabling Cairo's Unix font backend.
+- Added target Expat 2.10.0 staging from NetSurf's existing vendored source
+  (no second source copy), using the existing CMake static build settings and
+  /dev/urandom entropy path. Fontconfig 2.15.0 now builds statically with that
+  Expat and the existing FreeType/PNG/zlib archives, including fc-match and
+  fc-cache. Release archive:
+  https://www.freedesktop.org/software/fontconfig/release/fontconfig-2.15.0.tar.xz
+  SHA-256 63a0658d0e06e0fa886106452b58ef04f21f58202ea02a94c39de0d3335d7c0e.
+  Host gperf is required (3.3 unpacked into ignored host-tool storage here).
+  fstatfs/fstatvfs feature probes are cached as unavailable because the musl
+  symbols have no native implementation; Fontconfig's generic filesystem
+  classification fallback is used. Static configure/tool links explicitly
+  include dependency archives and target libc in dependency order.
+  The font smoke package includes Liberation Sans and its OFL license, plus
+  Fontconfig/Expat copyright notices. It exercises XML configuration parsing,
+  FreeType font scanning, and family-to-file matching. Cache persistence and
+  multithreaded Fontconfig use are separate outstanding checks.
+  The existing PNG/FreeType recipe now supports a `font-libraries` mode,
+  using the same X11 build-directory lock without building applications or
+  TinyX. `make fontconfig-system-check` passes from a fresh Fontconfig build
+  directory with FONTCONFIG_STATIC_OK. Archive inspection confirms 28 object
+  members and no nested dependency archives; the smoke ELF has no interpreter.
+  All runtime checks use the target-built libraries and the packaged font.
