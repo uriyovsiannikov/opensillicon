@@ -630,3 +630,15 @@ cross-compilation alone is not sufficient.
   GLIB_STATIC_OK in the guest. Host Python packaging 26.4 was unpacked under
   ignored host-tool storage for this build; no target or host binaries from
   those tools are included in Git.
+- Added static Pixman 0.42.2 for Cairo/GTK3 with `make pixman`,
+  `pixman-smoke`, and `pixman-system-check`. Pinned archive:
+  https://cairographics.org/releases/pixman-0.42.2.tar.gz, SHA-256
+  ea1480efada2fd948bc75366f7c349e1c96d3297d09a3fe62626e38e234a625e.
+  Uses target musl headers with Linux macros removed. GTK/libpng test helpers
+  and OpenMP are disabled; the raster library remains enabled. The guest
+  alpha-over test checks all four output pixels exactly, and package execution
+  passes with PIXMAN_STATIC_OK (`make pixman-system-check`, 22.8s).
+  Cairo 1.18.4 source is downloaded and verified against its published SHA-256
+  445ed8208a6e4823de1226a74ca319d3600e83f6369f99b14265006599c32ccb.
+  Existing FreeType/PNG/X11 archives can be reused; Fontconfig and its XML
+  dependency must be staged before enabling Cairo's Unix font backend.

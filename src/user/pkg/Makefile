@@ -165,6 +165,52 @@ glib-system-check: glib-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library glib
 
+# Raster compositing used by Cairo and GTK3.
+PIXMAN_ARCHIVE := $(BUILD_DIR)/pixman/lib/libpixman-1.a
+.PHONY: pixman
+pixman: $(PIXMAN_ARCHIVE)
+
+$(PIXMAN_ARCHIVE): src/tools/builders/build_pixman.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) src/mk/common.mk
+	sh src/tools/builders/build_pixman.sh
+
+PIXMAN_SMOKE := $(BUILD_DIR)/pixman/pixman-smoke.elf
+PIXMAN_SMOKE_STAGE := $(BUILD_DIR)/pixman/smoke-stage
+PIXMAN_SMOKE_PKG := src/tools/pkg/repo/_pkges/pixman-smoke-0.42.2.spkg
+$(BUILD_DIR)/pixman/pixman-smoke.o: src/user/tests/pixman-smoke.c \
+		$(PIXMAN_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/pixman/stage/usr/include/pixman-1 -c $< -o $@
+
+$(PIXMAN_SMOKE): $(BUILD_DIR)/pixman/pixman-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(PIXMAN_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/pixman/pixman-smoke.o -Wl,--start-group \
+		$(PIXMAN_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: pixman-smoke pixman-smoke-package
+pixman-smoke: $(PIXMAN_SMOKE)
+pixman-smoke-package: $(PIXMAN_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(PIXMAN_SMOKE_STAGE)
+	mkdir -p $(PIXMAN_SMOKE_STAGE)/usr/bin
+	cp $(PIXMAN_SMOKE) $(PIXMAN_SMOKE_STAGE)/usr/bin/pixman-smoke
+	$(BUILD_DIR)/pkg/pkg-build pixman-smoke 0.42.2 $(PIXMAN_SMOKE_STAGE) \
+		$(PIXMAN_SMOKE_PKG) 'PIXMAN static guest smoke test'
+
+.PHONY: pixman-system-check
+pixman-system-check: pixman-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/pixman-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/pixman-test-tls/server.key \
+		-out $(BUILD_DIR)/pixman-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/pixman-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library pixman
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
