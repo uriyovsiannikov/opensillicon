@@ -46,6 +46,9 @@ syscall_proc_local(struct interrupt_frame **result_frame)
 	case SYSCALL_GETPID:
 		frame->rax = process_current_pid();
 		return true;
+	case SYSCALL_GETTID:
+		frame->rax = process_current_tid();
+		return true;
 	case SYSCALL_GETCREDENTIALS:
 		{
 			struct os_credentials credentials;

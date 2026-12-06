@@ -82,6 +82,7 @@ static const struct syscall_route syscall_routes[] = {
 	/* Processes and signals */
 	[SYSCALL_GET_ABI_VERSION] = { .local = syscall_proc_local },
 	[SYSCALL_GETPID] = { .local = syscall_proc_local },
+	[SYSCALL_GETTID] = { .local = syscall_proc_local },
 	[SYSCALL_GETCREDENTIALS] = { .local = syscall_proc_local },
 	[SYSCALL_SET_FS_BASE] = { .local = syscall_proc_local },
 	[SYSCALL_SIGACTION] = { .local = syscall_proc_local },

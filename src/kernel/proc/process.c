@@ -1080,6 +1080,12 @@ process_current_pid(void)
 }
 
 uint64_t
+process_current_tid(void)
+{
+	return current_process == NULL ? 1 : current_process->id;
+}
+
+uint64_t
 process_current_ppid(void)
 {
 	uint64_t flags;
@@ -1315,7 +1321,7 @@ process_info_snapshot(struct os_process_info *entries, size_t capacity)
 		if (count == capacity)
 			return -(int)E2BIG;
 		struct os_process_info *entry = &entries[count++];
-		entry->pid = process->id;
+		entry->pid = process->group->pid;
 		entry->parent_pid = process->parent == NULL ? 0 :
 		    process->parent->group->pid;
 		entry->state = (uint32_t)process->state;
@@ -1380,7 +1386,7 @@ process_kill(uint64_t pid, unsigned int signo)
 		process = process_head;
 		if (process != NULL) {
 			do {
-				if (process->id == pid &&
+				if (process->group->pid == pid &&
 				    process->state != PROCESS_ZOMBIE) {
 					const struct os_credentials *target =
 					    &process->group->credentials;
@@ -1401,7 +1407,8 @@ process_kill(uint64_t pid, unsigned int signo)
 		return ESRCH;
 	process = process_head;
 	do {
-		if (process->id == pid && process->state != PROCESS_ZOMBIE) {
+		if (process->group->pid == pid &&
+		    process->state != PROCESS_ZOMBIE) {
 			if (signo == 0)
 				return 0;
 			uint64_t flags = spinlock_lock_irqsave(&signal_lock);
@@ -2148,7 +2155,7 @@ find_child(struct process *parent, uint64_t pid, bool zombie_only)
 	process = process_head;
 	do {
 		if (process->parent == parent &&
-		    (pid == PROCESS_WAIT_ANY || process->id == pid) &&
+		    (pid == PROCESS_WAIT_ANY || process->group->pid == pid) &&
 		    (!zombie_only || process->state == PROCESS_ZOMBIE))
 			return process;
 		process = process->next;
@@ -2458,7 +2465,7 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 		process->requested_exit_status = status & 0xffU;
 		process_ap_stop(frame, PROCESS_SLICE_EXIT);
 	}
-	tty_console_framebuffer_owner_exit(process->id);
+	tty_console_framebuffer_owner_exit(process->group->pid);
 	process->exit_status = status & 0xffU;
 	process->state = PROCESS_ZOMBIE;
 	fd_table_destroy(&process->group->descriptors);
@@ -2473,7 +2480,7 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 	}
 	if (parent != NULL && parent->state == PROCESS_BLOCKED &&
 	    (parent->waiting_for == PROCESS_WAIT_ANY ||
-	    parent->waiting_for == process->id)) {
+	    parent->waiting_for == process->group->pid)) {
 		process_wake_retry(parent);
 	}
 	/* SIGCHLD's default disposition is ignore; preserve waitable zombies.

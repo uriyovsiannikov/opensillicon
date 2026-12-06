@@ -339,3 +339,11 @@ cross-compilation alone is not sufficient.
   contract and per-thread exit/join bookkeeping, and (4) add a real blocking
   synchronization primitive before enabling pthread creation. Keep `__clone`
   failing until the invariants and guest tests are in place.
+- Implemented the first ID split slice: native syscall 126 reports the
+  execution-context TID, musl routes `gettid` and `set_tid_address` through it,
+  and process-facing PID reporting/lookup (`ps`, `kill`, `waitpid`, parent
+  wakeup) uses the process-group PID. TID and PID currently have the same
+  numeric value because user thread creation is still disabled. The musl guest
+  check now verifies `gettid()==getpid()` for init and after `fork`; `make
+  musl-check` passes. `exit`/`exit_group`, clear-TID registration, per-thread
+  join/reap, and process-wide descriptor teardown semantics are still open.

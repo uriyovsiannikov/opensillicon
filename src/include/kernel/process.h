@@ -23,6 +23,7 @@ void process_system_init(void);
 uint64_t process_run_path(const char *path);
 struct fd_table *process_current_fd_table(void);
 uint64_t process_current_pid(void);
+uint64_t process_current_tid(void);
 uint64_t process_current_ppid(void);
 bool process_current_credentials(struct os_credentials *credentials);
 int process_set_uid(uint32_t id);

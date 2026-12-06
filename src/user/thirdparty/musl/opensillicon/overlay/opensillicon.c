@@ -194,7 +194,8 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
  long s;
  switch(n) {
  case SYS_exit: case SYS_exit_group: s=SYSCALL_EXIT; break;
- case SYS_getpid: case SYS_gettid: s=SYSCALL_GETPID; break;
+ case SYS_getpid: s=SYSCALL_GETPID; break;
+ case SYS_gettid: s=SYSCALL_GETTID; break;
  case SYS_fork: s=SYSCALL_FORK; break;
  case SYS_wait4:
   if(d) return -ENOSYS; /* Kernel has no per-child resource accounting yet. */
@@ -315,7 +316,7 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
   return call(SYSCALL_SET_FS_BASE,b,0,0,0,0,0);
  case SYS_set_tid_address:
   /* There is no CLONE/thread exit support yet; single-thread startup only. */
-  return call(SYSCALL_GETPID,0,0,0,0,0,0);
+  return call(SYSCALL_GETTID,0,0,0,0,0,0);
  case SYS_clock_gettime: s=SYSCALL_CLOCK_GETTIME; break;
  case SYS_nanosleep: s=SYSCALL_NANOSLEEP; break;
  case SYS_chdir: s=SYSCALL_CHDIR; break;

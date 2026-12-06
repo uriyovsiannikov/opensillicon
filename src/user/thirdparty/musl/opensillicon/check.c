@@ -776,6 +776,7 @@ static int exec_limits_check(void)
 
 static int process_check(void)
 {
+	CHECK(gettid()==getpid());
 	CHECK(kill(getpid(),0)==0);
  sigset_t set, old, current;
  sigemptyset(&set);
@@ -793,7 +794,8 @@ static int process_check(void)
  pid_t parent=getpid(), child=fork();
  CHECK(child>=0);
  if(!child) {
-  if(getpid()==parent || getppid()!=parent || tls!=456) _exit(80);
+	  if(getpid()==parent || getppid()!=parent || gettid()!=getpid() ||
+	      tls!=456) _exit(80);
   tls=789;
   if(close(channel[0]) || write(channel[1],"F",1)!=1) _exit(81);
   _exit(143); /* Must remain a regular exit, not SIGTERM. */
