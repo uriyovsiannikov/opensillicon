@@ -77,6 +77,62 @@ compositing and Wayland paths, but do not omit required desktop behavior.
   interpreter, not a POSIX scripting shell. XFCE startup therefore needs a
   native launcher or targeted shell/session support plus explicit XDG and D-Bus
   environment setup.
+
+### User-thread design constraints found in kernel source
+
+The current `struct process` is both a scheduler execution context and a
+process-wide resource container. Its fields divide as follows:
+
+- Per-execution state: saved interrupt frame, kernel stack, FPU state, FS base
+  and TLS, scheduler state/CPU slice, local wait/retry state, signal mask and
+  alternate signal stack, nanosleep state, and thread-clear-TID address.
+- Process-group state: address space and loaded ELF image, PID/name, credentials
+  and umask, working directory, descriptor table, signal dispositions and
+  process-pending signals, interval timers, parent/child relation and waitable
+  exit status.
+
+This split is required before adding `CLONE_VM` semantics. A small thread-only
+change that merely aliases `address_space` would double-destroy it at reap,
+duplicate/close descriptors on each thread exit, expose inconsistent PID and
+waitpid behavior, and race embedded signal state. Introduce an explicit
+refcounted process-group object and retain each schedulable `struct process` as
+one execution context. Keep traditional `fork()` as a new group with a cloned
+address space and copied descriptor table; a multithreaded fork child starts
+with only the calling execution context.
+
+Additional serialization constraints:
+
+- The process list and scheduler mutations are BSP-owned. APs execute user
+  slices; syscalls without a local handler stop the AP and return to the BSP.
+  `clone`, group exit, wait/reap, descriptor-table-changing syscalls and
+  process-image replacement therefore belong on the BSP route.
+- `mmap`/`munmap`/`mprotect` and shared-memory syscalls currently execute
+  locally on an AP. VMM comments guarantee a single active owner of each user
+  page table, while a thread group would permit simultaneous CPUs in one
+  address space. Before enabling shared threads, serialize page-table metadata
+  changes and user-copy validation against them, and preserve the existing
+  synchronous TLB shootdown protocol. Do not silently relax the ownership
+  assertions.
+- The descriptor table is an embedded 32-entry array without a lock. AP-local
+  read/write/close/pipe paths can touch it while BSP-routed open/fcntl/dup/poll
+  paths run. A shared table needs synchronization and descriptor/object
+  lifetime rules; shared file offsets also need serialization.
+- `SYS_exit` currently marks a process zombie and destroys its descriptor table.
+  Add a distinct thread exit path and a process-group exit path; clear and wake
+  the `set_tid_address` word on exit for musl join/detach. Process wait must
+  observe process leaders only, while thread join is provided through the
+  musl clear-TID/futex contract.
+- Per-thread TLS is already stored as an FS-base in the schedulable process
+  object and restored on process activation. The x86_64 `ARCH_SET_FS` path is
+  local, so it can remain execution-context state; clone must set the new FS
+  base before the first user instruction.
+
+Implementation order within the thread milestone: (a) define/refcount group
+ownership and teardown, (b) address-space lifetime pinning and serialized
+mapping operations, (c) BSP-routed thread creation plus per-thread frame/stack
+and TLS, (d) per-thread exit and clear-TID wake, (e) descriptor/signal group
+semantics, (f) futex wait/wake semantics, and only then enable musl's pthread
+code. Each substep gets a kernel build and an in-guest test before proceeding.
 - Existing X11 is TinyX/KDrive with `twm`, `xterm`, `feh`, Xlib, XCB and several
   X11 libraries. Xlib and XCB are deliberately built without thread support.
   TinyX registers SHAPE, BIG-REQUESTS, SYNC, XC-MISC, XFIXES, RENDER, RANDR and
@@ -203,7 +259,7 @@ cross-compilation alone is not sufficient.
   is still incomplete.
 - Milestones 3-19: not complete.
 - First implementation action completed: system-check now shares firmware
-  discovery with the Makefile and boots using pflash. Next: capture a current
-  graphical baseline (currently blocked at missing host `autoreconf` after the
-  libXfont target build), then design the kernel thread model from actual
-  process/VMM/scheduler ownership paths.
+  discovery with the Makefile and boots using pflash. The current graphical
+  source build is blocked at missing host `autoreconf` after libXfont built.
+  The thread ownership and SMP serialization audit above is complete enough to
+  guide the next design/code step; no kernel thread changes have been made yet.
