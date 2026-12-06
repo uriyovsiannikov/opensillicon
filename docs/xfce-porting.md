@@ -579,3 +579,12 @@ cross-compilation alone is not sufficient.
   (93.1s) pass. Next lifecycle fix: successful exec currently replaces only
   the caller's group reference; it must drain/remove peer contexts from the
   old group while preserving failed-exec behavior before clone is enabled.
+- Successful exec now drains old-group peers after new-image activation,
+  snapshots shared descriptors/signals/timers after quiescence, then removes
+  peer contexts without process-exit notifications before releasing the
+  caller's final old-group reference. Failed image preparation/activation
+  does not stop peers. Descriptor-table cloning is allocation-free for these
+  distinct initialized tables; invalid arguments after commit are treated as
+  an invariant failure. Kernel build, `make musl-check` (22.0s) and
+  `make musl-system-check` (95.1s) pass. Actual multi-context exec remains
+  unverified until clone-enabled tests are available.

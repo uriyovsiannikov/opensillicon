@@ -163,6 +163,7 @@ process_table_owned_here(void)
 
 static struct process *find_child(struct process_group *parent, uint64_t pid,
 	bool zombie_only);
+static void process_stop_group_peers(struct process *caller);
 
 static size_t
 process_group_active_contexts(const struct process_group *group)
@@ -2122,6 +2123,15 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	}
 	new_entry = replacement->entry;
 	old_group = process->group;
+	if (!address_space_activate(&replacement->address_space)) {
+		process_group_release(replacement_group);
+		*error = ENOMEM;
+		return frame;
+	}
+	/* Commit only after every fallible image-preparation step succeeds.
+	 * The BSP cannot return to the old image past this point. Drain peers
+	 * while their old group and address space remain owned by this caller. */
+	process_stop_group_peers(process);
 	replacement_group->pid = old_group->pid;
 	replacement_group->parent = old_group->parent;
 	replacement_group->credentials = old_group->credentials;
@@ -2139,16 +2149,12 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	spinlock_unlock_irqrestore(&signal_lock, signal_flags);
 	if (!fd_table_clone(&replacement_group->descriptors,
 	    &old_group->descriptors)) {
-		process_group_release(replacement_group);
-		*error = ENOMEM;
-		return frame;
+		/* Distinct initialized tables: cloning does not allocate and can
+		 * only reject invalid arguments. There is no recoverable failure. */
+		klog("panic: exec descriptor snapshot invariant failed\n");
+		kernel_halt();
 	}
 	fd_table_close_on_exec(&replacement_group->descriptors);
-	if (!address_space_activate(&replacement->address_space)) {
-		process_group_release(replacement_group);
-		*error = ENOMEM;
-		return frame;
-	}
 	/* Commit effective and saved IDs after image activation succeeds.
 	 * A failed exec must preserve all caller credentials. */
 	if (exec_credentials != NULL)
@@ -2165,6 +2171,18 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 				child->group->parent = replacement_group;
 			child = child->next;
 		} while (child != process_head);
+	}
+	/* Peers have left every AP slot and can no longer touch their stacks.
+	 * Remove them without a process-exit notification: the group survives
+	 * as the new image. Retain the caller's old-group reference until last. */
+	struct process *peer = process->next;
+	while (peer != process) {
+		struct process *next = peer->next;
+		if (peer->group == old_group) {
+			remove_process(peer);
+			release_process(peer);
+		}
+		peer = next;
 	}
 	process_set_name(process, name);
 	process->tls = process_tls_from_plan(&replacement->plan);
