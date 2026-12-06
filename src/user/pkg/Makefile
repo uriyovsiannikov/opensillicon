@@ -138,6 +138,8 @@ LIBFONTENC_CPPFLAGS := -D_POSIX_C_SOURCE=200809L -nostdinc -I$(abspath src/build
 LIBFONTENC_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -m64 -mno-red-zone -Wall -Wextra
 LIBFONTENC_OBJECTS := $(addprefix $(LIBFONTENC_BUILD_DIR)/,fontenc.o encparse.o reallocarray.o)
+LIBFONTENC_PKGCONFIG := $(LIBFONTENC_BUILD_DIR)/pkgconfig
+LIBFONTENC_PC := $(LIBFONTENC_PKGCONFIG)/fontenc.pc
 
 $(LIBFONTENC_BUILD_DIR):
 	mkdir -p $@
@@ -149,6 +151,22 @@ $(LIBFONTENC_BUILD_DIR)/%.o: src/tools/pkg/repo/_src/twm/deps/libfontenc/src/%.c
 
 $(LIBFONTENC_ARCHIVE): $(LIBFONTENC_OBJECTS)
 	ar rcs $@ $^
+
+# libXfont's configure checks libfontenc with pkg-config. Publish metadata for
+# the target archive built here instead of requiring a host development package.
+$(LIBFONTENC_PC): $(LIBFONTENC_ARCHIVE)
+	mkdir -p $(LIBFONTENC_PKGCONFIG)
+	printf '%s\n' \
+		'prefix=$(abspath $(LIBFONTENC_BUILD_DIR))' \
+		'exec_prefix=$${prefix}' \
+		'libdir=$${prefix}' \
+		'includedir=$(abspath src/tools/pkg/repo/_src/twm/deps/libfontenc/include)' \
+		'' \
+		'Name: fontenc' \
+		'Description: X11 font encoding library for OpenSillicon' \
+		'Version: 1.1.8' \
+		'Libs: $${libdir}/libfontenc.a' \
+		'Cflags: -I$${includedir}' > $@
 
 LIBXFONT_CPPFLAGS := -nostdinc -I$(abspath src/build/musl/sysroot/include) \
 	-I$(abspath src/tools/pkg/repo/_src/twm/deps/libz) -I$(abspath src/tools/pkg/repo/_src/twm/tinyx/include) \
@@ -162,7 +180,7 @@ LIBXFONT_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin \
 $(LIBXFONT_BUILD_DIR):
 	mkdir -p $@
 
-$(LIBXFONT_ARCHIVE): $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) \
+$(LIBXFONT_ARCHIVE): $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) $(LIBFONTENC_PC) \
 		src/tools/pkg/repo/_src/twm/deps/libxfont/configure src/tools/pkg/repo/_src/twm/deps/libxfont/configure.ac \
 		$(wildcard src/tools/pkg/repo/_src/twm/deps/libxfont/src/*.[ch]) \
 		$(wildcard src/tools/pkg/repo/_src/twm/deps/libxfont/src/*/*.[ch]) \
@@ -171,7 +189,7 @@ $(LIBXFONT_ARCHIVE): $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) \
 		ac_cv_func_readlink=no ac_cv_lib_z_inflateInit2_=yes \
 		ac_cv_lib_m_hypot=yes \
 		CPPFLAGS='$(LIBXFONT_CPPFLAGS)' CFLAGS='$(LIBXFONT_CFLAGS)' \
-		PKG_CONFIG_PATH=/usr/lib64/pkgconfig:/usr/share/pkgconfig \
+		PKG_CONFIG_PATH=$(abspath $(LIBFONTENC_PKGCONFIG)):/usr/lib64/pkgconfig:/usr/share/pkgconfig \
 		$(abspath src/tools/pkg/repo/_src/twm/deps/libxfont/configure) --host=x86_64-elf \
 		--disable-freetype --disable-fc --enable-bdfformat \
 		--disable-shared --enable-static
