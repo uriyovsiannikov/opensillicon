@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "abi/fcntl.h"
+#include "kernel/spinlock.h"
 
 #define FD_TABLE_CAPACITY 32U
 #define FD_POLL_READ 0x01U
@@ -58,6 +59,7 @@ struct fd_object {
 };
 
 struct fd_table {
+	struct spinlock lock;
 	struct fd_object *entries[FD_TABLE_CAPACITY];
 	uint32_t descriptor_flags[FD_TABLE_CAPACITY];
 };
@@ -74,6 +76,7 @@ int fd_object_write(struct fd_object *object, const void *buffer,
 int fd_object_write_as(struct fd_object *object, const void *buffer,
 	size_t length, size_t *write_length, uint32_t uid);
 void fd_table_init_standard(struct fd_table *table);
+void fd_table_init_empty(struct fd_table *table);
 void fd_console_framebuffer_enable(bool enable);
 bool fd_table_clone(struct fd_table *destination,
 	const struct fd_table *source);
@@ -83,7 +86,11 @@ int fd_find_free_descriptor(struct fd_table *table);
 int fd_install_pair(struct fd_table *table, struct fd_object *first,
 	struct fd_object *second, int *first_descriptor,
 	int *second_descriptor);
+/* Borrowed pointer only; callers racing close must use fd_object_acquire. */
 struct fd_object *fd_object_for_descriptor(struct fd_table *table,
+	uint64_t descriptor);
+/* Returns a reference held until fd_object_put; safe against concurrent close. */
+struct fd_object *fd_object_acquire(struct fd_table *table,
 	uint64_t descriptor);
 int fd_get_descriptor_flags(struct fd_table *table, uint64_t descriptor,
 	uint32_t *flags);

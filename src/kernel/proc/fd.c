@@ -5,6 +5,7 @@
 #include "kernel/heap.h"
 #include "kernel/log.h"
 #include "kernel/process.h"
+#include "kernel/spinlock.h"
 #include "kernel/terminal.h"
 #include "kernel/tty.h"
 #include "kernel/vfs.h"
@@ -143,16 +144,25 @@ fd_object_put(struct fd_object *object)
 }
 
 void
-fd_table_init_standard(struct fd_table *table)
+fd_table_init_empty(struct fd_table *table)
 {
 	unsigned int i;
 
 	if (table == NULL)
 		return;
+	table->lock.held = 0;
 	for (i = 0; i < FD_TABLE_CAPACITY; i++) {
 		table->entries[i] = NULL;
 		table->descriptor_flags[i] = 0;
 	}
+}
+
+void
+fd_table_init_standard(struct fd_table *table)
+{
+	if (table == NULL)
+		return;
+	fd_table_init_empty(table);
 	table->entries[0] = &standard_input;
 	table->entries[1] = &standard_output;
 	table->entries[2] = &standard_error;
@@ -162,14 +172,19 @@ bool
 fd_table_clone(struct fd_table *destination, const struct fd_table *source)
 {
 	unsigned int i;
+	struct fd_table *mutable_source = (struct fd_table *)source;
+	uint64_t flags;
 
 	if (destination == NULL || source == NULL || destination == source)
 		return false;
+	fd_table_init_empty(destination);
+	flags = spinlock_lock_irqsave(&mutable_source->lock);
 	for (i = 0; i < FD_TABLE_CAPACITY; i++) {
 		destination->entries[i] = source->entries[i];
 		destination->descriptor_flags[i] = source->descriptor_flags[i];
 		fd_object_get(destination->entries[i]);
 	}
+	spinlock_unlock_irqrestore(&mutable_source->lock, flags);
 	return true;
 }
 
@@ -177,43 +192,56 @@ void
 fd_table_destroy(struct fd_table *table)
 {
 	unsigned int i;
+	struct fd_object *detached[FD_TABLE_CAPACITY];
+	uint64_t flags;
 
 	if (table == NULL)
 		return;
+	flags = spinlock_lock_irqsave(&table->lock);
 	for (i = 0; i < FD_TABLE_CAPACITY; i++) {
-		struct fd_object *object = table->entries[i];
-
+		detached[i] = table->entries[i];
 		table->entries[i] = NULL;
 		table->descriptor_flags[i] = 0;
-		fd_object_put(object);
 	}
+	spinlock_unlock_irqrestore(&table->lock, flags);
+	for (i = 0; i < FD_TABLE_CAPACITY; i++)
+		fd_object_put(detached[i]);
 }
 
 int
 fd_find_free_descriptor(struct fd_table *table)
 {
 	unsigned int i;
+	uint64_t flags;
+	int result = -EMFILE;
 
 	if (table == NULL)
 		return -EINVAL;
+	flags = spinlock_lock_irqsave(&table->lock);
 	for (i = 0; i < FD_TABLE_CAPACITY; i++)
-		if (table->entries[i] == NULL)
-			return (int)i;
-	return -EMFILE;
+		if (table->entries[i] == NULL) { result = (int)i; break; }
+	spinlock_unlock_irqrestore(&table->lock, flags);
+	return result;
 }
 
 int
 fd_install(struct fd_table *table, struct fd_object *object)
 {
-	int descriptor;
+	unsigned int descriptor;
 	if (object == NULL)
 		return -EINVAL;
-	descriptor = fd_find_free_descriptor(table);
-	if (descriptor < 0)
-		return descriptor;
+	if (table == NULL) return -EINVAL;
+	uint64_t flags = spinlock_lock_irqsave(&table->lock);
+	for (descriptor = 0; descriptor < FD_TABLE_CAPACITY; descriptor++)
+		if (table->entries[descriptor] == NULL) break;
+	if (descriptor == FD_TABLE_CAPACITY) {
+		spinlock_unlock_irqrestore(&table->lock, flags);
+		return -EMFILE;
+	}
 	table->entries[descriptor] = object;
 	table->descriptor_flags[descriptor] = 0;
-	return descriptor;
+	spinlock_unlock_irqrestore(&table->lock, flags);
+	return (int)descriptor;
 }
 
 int
@@ -224,10 +252,12 @@ fd_install_pair(struct fd_table *table, struct fd_object *first,
 	unsigned int i;
 	int first_slot = -1;
 	int second_slot = -1;
+	uint64_t flags;
 
 	if (table == NULL || first == NULL || second == NULL || first == second ||
 	    first_descriptor == NULL || second_descriptor == NULL)
 		return -EINVAL;
+	flags = spinlock_lock_irqsave(&table->lock);
 	for (i = 0; i < FD_TABLE_CAPACITY; i++) {
 		if (table->entries[i] != NULL)
 			continue;
@@ -238,31 +268,59 @@ fd_install_pair(struct fd_table *table, struct fd_object *first,
 			break;
 		}
 	}
-	if (second_slot < 0)
+	if (second_slot < 0) {
+		spinlock_unlock_irqrestore(&table->lock, flags);
 		return -EMFILE;
+	}
 	table->entries[first_slot] = first;
 	table->entries[second_slot] = second;
 	table->descriptor_flags[first_slot] = 0;
 	table->descriptor_flags[second_slot] = 0;
 	*first_descriptor = first_slot;
 	*second_descriptor = second_slot;
+	spinlock_unlock_irqrestore(&table->lock, flags);
 	return 0;
 }
 
 struct fd_object *
 fd_object_for_descriptor(struct fd_table *table, uint64_t descriptor)
 {
-	return get_object(table, descriptor);
+	struct fd_object *object;
+	uint64_t flags;
+	if (table == NULL || descriptor >= FD_TABLE_CAPACITY) return NULL;
+	flags = spinlock_lock_irqsave(&table->lock);
+	object = get_object(table, descriptor);
+	spinlock_unlock_irqrestore(&table->lock, flags);
+	return object;
+}
+
+struct fd_object *
+fd_object_acquire(struct fd_table *table, uint64_t descriptor)
+{
+	struct fd_object *object;
+	uint64_t flags;
+	if (table == NULL || descriptor >= FD_TABLE_CAPACITY) return NULL;
+	flags = spinlock_lock_irqsave(&table->lock);
+	object = table->entries[descriptor];
+	fd_object_get(object);
+	spinlock_unlock_irqrestore(&table->lock, flags);
+	return object;
 }
 
 int
 fd_get_descriptor_flags(struct fd_table *table, uint64_t descriptor,
 	uint32_t *flags)
 {
-	if (table == NULL || flags == NULL || descriptor >= FD_TABLE_CAPACITY ||
-	    table->entries[descriptor] == NULL)
+	uint64_t lock_flags;
+	if (table == NULL || flags == NULL || descriptor >= FD_TABLE_CAPACITY)
 		return -EBADF;
+	lock_flags = spinlock_lock_irqsave(&table->lock);
+	if (table->entries[descriptor] == NULL) {
+		spinlock_unlock_irqrestore(&table->lock, lock_flags);
+		return -EBADF;
+	}
 	*flags = table->descriptor_flags[descriptor];
+	spinlock_unlock_irqrestore(&table->lock, lock_flags);
 	return 0;
 }
 
@@ -270,12 +328,18 @@ int
 fd_set_descriptor_flags(struct fd_table *table, uint64_t descriptor,
 	uint32_t flags)
 {
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY ||
-	    table->entries[descriptor] == NULL)
+	uint64_t lock_flags;
+	if (table == NULL || descriptor >= FD_TABLE_CAPACITY)
 		return -EBADF;
 	if ((flags & ~OS_FD_CLOEXEC) != 0)
 		return -EINVAL;
+	lock_flags = spinlock_lock_irqsave(&table->lock);
+	if (table->entries[descriptor] == NULL) {
+		spinlock_unlock_irqrestore(&table->lock, lock_flags);
+		return -EBADF;
+	}
 	table->descriptor_flags[descriptor] = flags;
+	spinlock_unlock_irqrestore(&table->lock, lock_flags);
 	return 0;
 }
 
@@ -338,13 +402,19 @@ int
 fd_close(struct fd_table *table, uint64_t descriptor)
 {
 	struct fd_object *object;
+	uint64_t flags;
 
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY ||
-	    table->entries[descriptor] == NULL)
+	if (table == NULL || descriptor >= FD_TABLE_CAPACITY)
 		return -EBADF;
+	flags = spinlock_lock_irqsave(&table->lock);
+	if (table->entries[descriptor] == NULL) {
+		spinlock_unlock_irqrestore(&table->lock, flags);
+		return -EBADF;
+	}
 	object = table->entries[descriptor];
 	table->entries[descriptor] = NULL;
 	table->descriptor_flags[descriptor] = 0;
+	spinlock_unlock_irqrestore(&table->lock, flags);
 	fd_object_put(object);
 	return 0;
 }
@@ -355,21 +425,29 @@ fd_dup_from(struct fd_table *table, uint64_t source, uint64_t minimum,
 {
 	struct fd_object *object;
 	unsigned int descriptor;
+	uint64_t lock_flags;
 
-	if (table == NULL || source >= FD_TABLE_CAPACITY ||
-	    table->entries[source] == NULL)
+	if (table == NULL || source >= FD_TABLE_CAPACITY)
 		return -EBADF;
 	if (minimum >= FD_TABLE_CAPACITY || (flags & ~OS_FD_CLOEXEC) != 0)
 		return -EINVAL;
+	lock_flags = spinlock_lock_irqsave(&table->lock);
+	if (table->entries[source] == NULL) {
+		spinlock_unlock_irqrestore(&table->lock, lock_flags);
+		return -EBADF;
+	}
 	for (descriptor = minimum; descriptor < FD_TABLE_CAPACITY; descriptor++)
 		if (table->entries[descriptor] == NULL)
 			break;
-	if (descriptor == FD_TABLE_CAPACITY)
+	if (descriptor == FD_TABLE_CAPACITY) {
+		spinlock_unlock_irqrestore(&table->lock, lock_flags);
 		return -EMFILE;
+	}
 	object = table->entries[source];
 	fd_object_get(object);
 	table->entries[descriptor] = object;
 	table->descriptor_flags[descriptor] = flags;
+	spinlock_unlock_irqrestore(&table->lock, lock_flags);
 	return (int)descriptor;
 }
 
@@ -379,18 +457,24 @@ fd_dup_to(struct fd_table *table, uint64_t source, uint64_t destination,
 {
 	struct fd_object *source_object;
 	struct fd_object *old_destination;
+	uint64_t lock_flags;
 
 	if (source == destination || (flags & ~OS_FD_CLOEXEC) != 0)
 		return -EINVAL;
 	if (table == NULL || source >= FD_TABLE_CAPACITY ||
-	    destination >= FD_TABLE_CAPACITY ||
-	    table->entries[source] == NULL)
+	    destination >= FD_TABLE_CAPACITY)
 		return -EBADF;
+	lock_flags = spinlock_lock_irqsave(&table->lock);
+	if (table->entries[source] == NULL) {
+		spinlock_unlock_irqrestore(&table->lock, lock_flags);
+		return -EBADF;
+	}
 	source_object = table->entries[source];
 	fd_object_get(source_object);
 	old_destination = table->entries[destination];
 	table->entries[destination] = source_object;
 	table->descriptor_flags[destination] = flags;
+	spinlock_unlock_irqrestore(&table->lock, lock_flags);
 	fd_object_put(old_destination);
 	return (int)destination;
 }
@@ -433,8 +517,12 @@ int
 fd_read(struct fd_table *table, uint64_t descriptor, void *buffer,
 	size_t length, size_t *read_length)
 {
-	return fd_object_read(get_object(table, descriptor), buffer, length,
-	    read_length);
+	struct fd_object *object = fd_object_acquire(table, descriptor);
+	int error;
+	if (object == NULL) return -EBADF;
+	error = fd_object_read(object, buffer, length, read_length);
+	fd_object_put(object);
+	return error;
 }
 
 int
@@ -488,23 +576,31 @@ int
 fd_write_as(struct fd_table *table, uint64_t descriptor, const void *buffer,
 	size_t length, size_t *write_length, uint32_t uid)
 {
-	return fd_object_write_as(get_object(table, descriptor), buffer, length,
-	    write_length, uid);
+	struct fd_object *object = fd_object_acquire(table, descriptor);
+	int error;
+	if (object == NULL) return -EBADF;
+	error = fd_object_write_as(object, buffer, length, write_length, uid);
+	fd_object_put(object);
+	return error;
 }
 
 int
 fd_readdir(struct fd_table *table, uint64_t descriptor,
 	struct vfs_dirent *entry)
 {
-	struct fd_object *object = get_object(table, descriptor);
+	struct fd_object *object = fd_object_acquire(table, descriptor);
 	int result;
 
 	if (object == NULL)
 		return -EBADF;
-	if (object->operations->readdir == NULL)
+	if (object->operations->readdir == NULL) {
+		fd_object_put(object);
 		return -ENOTDIR;
-	if (entry == NULL)
+	}
+	if (entry == NULL) {
+		fd_object_put(object);
 		return -EINVAL;
+	}
 	result = object->operations->readdir(object->context, object->offset,
 	    entry);
 	if (result > 0) {
@@ -512,6 +608,7 @@ fd_readdir(struct fd_table *table, uint64_t descriptor,
 			return -EOVERFLOW;
 		object->offset++;
 	}
+	fd_object_put(object);
 	return result;
 }
 
@@ -541,8 +638,12 @@ int
 fd_seek(struct fd_table *table, uint64_t descriptor, int64_t offset,
 	int whence, uint64_t *result)
 {
-	return fd_object_seek(get_object(table, descriptor), offset, whence,
-	    result);
+	struct fd_object *object = fd_object_acquire(table, descriptor);
+	int error;
+	if (object == NULL) return -EBADF;
+	error = fd_object_seek(object, offset, whence, result);
+	fd_object_put(object);
+	return error;
 }
 
 int
@@ -594,18 +695,21 @@ fd_object_lookup_at_as(struct fd_object *object, const char *path,
 uint64_t
 fd_get_offset(const struct fd_table *table, uint64_t descriptor)
 {
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY ||
-	    table->entries[descriptor] == NULL)
-		return UINT64_MAX;
-	return table->entries[descriptor]->offset;
+	struct fd_object *object = fd_object_acquire((struct fd_table *)table,
+	    descriptor);
+	uint64_t offset;
+	if (object == NULL) return UINT64_MAX;
+	offset = object->offset;
+	fd_object_put(object);
+	return offset;
 }
 
 bool
 fd_set_offset(struct fd_table *table, uint64_t descriptor, uint64_t offset)
 {
-	if (table == NULL || descriptor >= FD_TABLE_CAPACITY ||
-	    table->entries[descriptor] == NULL)
-		return false;
-	table->entries[descriptor]->offset = offset;
+	struct fd_object *object = fd_object_acquire(table, descriptor);
+	if (object == NULL) return false;
+	object->offset = offset;
+	fd_object_put(object);
 	return true;
 }

@@ -518,6 +518,7 @@ process_group_create(struct address_space *address_space,
 	group->exited = false;
 	group->address_space = address_space;
 	group->loaded_image = loaded_image;
+	fd_table_init_empty(&group->descriptors);
 	return group;
 }
 

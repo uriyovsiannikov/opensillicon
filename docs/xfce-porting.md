@@ -392,3 +392,14 @@ cross-compilation alone is not sufficient.
   musl-check` passes; true
   multi-context exit behavior cannot be exercised until thread creation and
   group-exit fan-out are implemented.
+- The process-group descriptor table now has an IRQ-safe spin lock protecting
+  slot lookup, installation, duplication, flags, close, clone snapshots and
+  teardown. `fd_object_acquire()` takes an object reference under that lock;
+  table-based read/write/seek/readdir paths release the reference after the
+  operation. Kernel build and `make musl-check` pass. This does not yet make
+  descriptor use safe for shared user threads: legacy syscall and IPC paths
+  still use the borrowed pointer returned by `fd_object_for_descriptor()`, and
+  open-file offsets are not serialized across simultaneous operations. Migrate
+  those users to explicit object references and add a sleepable per-object
+  offset/operation lock before enabling `CLONE_VM`; never hold the table spin
+  lock while invoking a potentially blocking file operation.
