@@ -772,6 +772,31 @@ static int module_file_check(void)
  return 0;
 }
 
+static int clear_tid_check(void)
+{
+ CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,4,0,0,0,0,0)==-EFAULT);
+ CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,0x10001,0,0,0,0,0)==-EINVAL);
+ for(int mode=0;mode<5;mode++) {
+  long base=__os_raw(SYSCALL_SHM_CREATE,4096,0,0,0,0,0); CHECK(base>0);
+  volatile uint32_t *word=(void *)base; *word=77;
+  if(mode==4) CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,base,0,0,0,0,0)==getpid());
+  pid_t child=mode==4 ? __os_raw(SYSCALL_FORK,0,0,0,0,0,0) : fork();
+  CHECK(child>=0);
+  if(!child) {
+   if(mode!=4 && syscall(SYS_set_tid_address,word)!=getpid()) _exit(94);
+   if(mode==2 && syscall(SYS_set_tid_address,NULL)!=getpid()) _exit(95);
+   if(mode==3 && __os_raw(SYSCALL_SHM_DETACH,base,0,0,0,0,0)) _exit(96);
+   __os_raw(mode==1 ? SYSCALL_EXIT_GROUP : SYSCALL_EXIT,37,0,0,0,0,0);
+   _exit(97);
+  }
+  int status;
+  CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==37);
+  CHECK(*word==(mode<2 ? 0U : 77U));
+  if(mode==4) CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,0,0,0,0,0,0)==getpid());
+  CHECK(__os_raw(SYSCALL_SHM_DETACH,base,0,0,0,0,0)==0);
+ }
+ return 0;
+}
 static int shared_mapping_check(void)
 {
  CHECK(__os_raw(SYSCALL_SHM_CREATE,0,0,0,0,0,0)==-EINVAL);
@@ -1952,6 +1977,8 @@ int main(int argc, char **argv)
  CHECK(__os_raw(SYSCALL_EXECVE,(long)"/sbin/init",1,0,0,0,0)==-EFAULT);
  struct timespec t;
  if(clock_gettime(CLOCK_MONOTONIC,&t)) return 5;
+ int clear_tid_result=clear_tid_check();
+ if(clear_tid_result) return clear_tid_result;
  int umtx_result=umtx_check();
  if(umtx_result) return umtx_result;
  int sleep_result=nanosleep_check();

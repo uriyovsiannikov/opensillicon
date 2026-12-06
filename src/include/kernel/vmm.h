@@ -141,4 +141,7 @@ bool vmm_physical_range_mmio_safe(uint64_t physical_address, uint64_t length);
 bool vmm_read_user_u32(const struct address_space *space, uint64_t address,
 	uint32_t *value);
 
+bool vmm_write_user_u32(const struct address_space *space, uint64_t address,
+	uint32_t value);
+
 #endif

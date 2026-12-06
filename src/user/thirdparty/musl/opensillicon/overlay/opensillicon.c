@@ -1,4 +1,4 @@
-/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v27.
+/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v28.
  * Never forward unknown numbers: the two number spaces overlap. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -316,8 +316,7 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
   if(a!=0x1002) return -EINVAL;
   return call(SYSCALL_SET_FS_BASE,b,0,0,0,0,0);
  case SYS_set_tid_address:
-  /* There is no CLONE/thread exit support yet; single-thread startup only. */
-  return call(SYSCALL_GETTID,0,0,0,0,0,0);
+  return call(SYSCALL_SET_TID_ADDRESS,a,0,0,0,0,0);
  case SYS_clock_gettime: s=SYSCALL_CLOCK_GETTIME; break;
  case SYS_nanosleep: s=SYSCALL_NANOSLEEP; break;
  case SYS_chdir: s=SYSCALL_CHDIR; break;

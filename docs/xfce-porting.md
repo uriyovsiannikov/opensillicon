@@ -57,8 +57,9 @@ compositing and Wayland paths, but do not omit required desktop behavior.
 - The OS uses a vendored musl libc and a syscall translation layer in
   `src/user/thirdparty/musl/opensillicon/overlay/`. `__clone` explicitly
   returns `ENOSYS`; musl's normal pthread implementation also needs futex wait
-  and wake operations. `set_tid_address` returns the current TID but does not
-  yet register a clear-TID address and remains single-thread-only.
+  and wake operations. `set_tid_address` now registers a clear-on-exit word
+  and returns TID; private native umtx operations exist, but the musl futex
+  adapter and actual multi-context execution are not enabled yet.
 - Kernel `process` objects own FS-base TLS and per-context execution state;
   their process groups own address spaces and descriptor tables. `fork` clones
   the address space; there is no user thread
@@ -336,7 +337,7 @@ cross-compilation alone is not sufficient.
   context (and is exposed as TID); `group->pid` is used for process APIs.
   Parent-group links and exit status have moved to the group, and waitpid
   locates/reaps by group PID. A thread design still needs process-wide exit
-  fan-out, clear-TID registration and descriptor teardown only after all
+  fan-out and descriptor teardown only after all
   contexts exit. The native ABI now distinguishes `exit` and `exit_group`;
   with one context, thread exit terminates the group, while a non-final context
   is marked exited separately. `exit_group` currently terminates the sole
@@ -496,3 +497,22 @@ cross-compilation alone is not sufficient.
   prerequisite, including for the new atomic user-word reader.
   `make musl-system-check` also passes (91.6 seconds) after rebuilding native
   userspace against ABI v27.
+- ABI v28 adds `SET_TID_ADDRESS` (slot 130), returning the caller's TID and
+  replacing its clear-on-exit word; NULL unregisters it. Registration requires
+  a naturally aligned user-range address but does not pin or require a current
+  mapping. Each context starts without registration, fork does not inherit
+  it, and successful exec clears it. Musl's set_tid_address translation now
+  uses this operation rather than only querying TID. Thread exit release-stores
+  zero and wakes one private umtx waiter before marking the context exited;
+  a vanished/read-only mapping is ignored without preventing exit. The same
+  cleanup runs for the current context on group exit. Multi-context group
+  exit fan-out and actual join wakeup remain prerequisites before clone can
+  be enabled; this does not establish pthread readiness.
+  Kernel build and `make musl-check` pass (9.0s). Shared-memory guest probes
+  observe clearing on native exit/exit_group, cancellation with NULL, safe
+  exit after detaching the word's mapping, and non-inheritance via native
+  fork (avoiding musl's automatic post-fork re-registration). Exec reset is
+  implemented but not independently isolated by this test. Multi-context
+  join wake and concurrent unmap remain unverified.
+  `make musl-system-check` passes (93.5 seconds) with native userspace rebuilt
+  against ABI v28.

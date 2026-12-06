@@ -101,4 +101,6 @@ struct interrupt_frame *process_user_exception(
 struct interrupt_frame *process_umtx_wait(struct interrupt_frame *frame);
 int process_umtx_wake(uint64_t address, uint64_t maximum);
 
+int64_t process_set_tid_address(uint64_t address);
+
 #endif

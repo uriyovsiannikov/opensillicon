@@ -1654,20 +1654,40 @@ user_page_physical(const struct address_space *space, uint64_t virtual_address,
 	return true;
 }
 
+static uint32_t *
+user_word_pointer(const struct address_space *space, uint64_t address,
+	bool writable)
+{
+	uint64_t physical;
+	if ((address & 3U) != 0 || !initialized ||
+	    !user_access_space_valid(space) || address < USER_BASE ||
+	    address > USER_END - sizeof(uint32_t) ||
+	    !user_page_physical(space, address, &physical, writable, false) ||
+	    physical > UINT64_MAX - hhdm_offset - (address & (PAGE_SIZE - 1)))
+		return NULL;
+	return (void *)(uintptr_t)(hhdm_offset + physical +
+	    (address & (PAGE_SIZE - 1)));
+}
+
 bool
 vmm_read_user_u32(const struct address_space *space, uint64_t address,
 	uint32_t *value)
 {
-	uint64_t physical;
-	if (value == NULL || (address & 3U) != 0 || !initialized ||
-	    !user_access_space_valid(space) || address < USER_BASE ||
-	    address > USER_END - sizeof(*value) ||
-	    !user_page_physical(space, address, &physical, false, false) ||
-	    physical > UINT64_MAX - hhdm_offset - (address & (PAGE_SIZE - 1)))
+	uint32_t *word = user_word_pointer(space, address, false);
+	if (word == NULL || value == NULL)
 		return false;
-	const uint32_t *word = (const void *)(uintptr_t)(hhdm_offset + physical +
-	    (address & (PAGE_SIZE - 1)));
 	*value = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+	return true;
+}
+
+bool
+vmm_write_user_u32(const struct address_space *space, uint64_t address,
+	uint32_t value)
+{
+	uint32_t *word = user_word_pointer(space, address, true);
+	if (word == NULL)
+		return false;
+	__atomic_store_n(word, value, __ATOMIC_RELEASE);
 	return true;
 }
 

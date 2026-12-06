@@ -119,6 +119,7 @@ struct process {
 	struct interrupt_frame *saved_frame;
 	uint64_t initial_user_stack;
 	uint64_t user_fs_base;
+	uint64_t clear_tid_address;
 	_Alignas(16) uint8_t fpu_state[ARCH_FPU_STATE_SIZE];
 	struct os_signal_state signals;
 	unsigned int signal_depth;
@@ -1835,6 +1836,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	root->signal_depth = 0;
 	root->initial_user_stack = PROCESS_STACK_TOP;
 	root->user_fs_base = 0;
+	root->clear_tid_address = 0;
 	arch_fpu_init_process_state(root->fpu_state);
 	fd_table_init_standard(&root->group->descriptors);
 
@@ -2041,6 +2043,7 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	child->tls = current_process->tls;
 	child->initial_user_stack = current_process->initial_user_stack;
 	child->user_fs_base = current_process->user_fs_base;
+	child->clear_tid_address = 0;
 	os_signal_fork_state(&current_process->signals, &child->signals);
 	uint64_t signal_flags = spinlock_lock_irqsave(&signal_lock);
 	os_signal_fork_actions(&current_process->group->signal_actions,
@@ -2161,6 +2164,7 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 	process_set_name(process, name);
 	process->tls = process_tls_from_plan(&replacement->plan);
 	process->user_fs_base = 0;
+	process->clear_tid_address = 0;
 	arch_fpu_init_process_state(process->fpu_state);
 	arch_fpu_restore(process->fpu_state);
 	process_group_release(old_group);
@@ -2645,6 +2649,34 @@ process_real_timer(uint64_t value, uint64_t interval, bool update,
 	return 0;
 }
 
+int64_t
+process_set_tid_address(uint64_t address)
+{
+	if (!process_table_owned_here() || current_process == NULL)
+		return -EBUSY;
+	if (address != 0) {
+		if ((address & 3U) != 0)
+			return -EINVAL;
+		if (address < PROCESS_USER_BASE ||
+		    address > PROCESS_USER_END - sizeof(uint32_t))
+			return -EFAULT;
+	}
+	current_process->clear_tid_address = address;
+	return (int64_t)current_process->id;
+}
+
+static void
+process_clear_tid(struct process *process)
+{
+	uint64_t address = process->clear_tid_address;
+	process->clear_tid_address = 0;
+	/* An exiting thread must not fault or retain a stale registration if its
+	 * stack was unmapped. Publish zero before waking one private join waiter. */
+	if (address != 0 && vmm_write_user_u32(process->group->address_space,
+	    address, 0))
+		(void)process_umtx_wake(address, 1);
+}
+
 struct interrupt_frame *
 process_thread_exit(struct interrupt_frame *frame, uint64_t status)
 {
@@ -2658,6 +2690,7 @@ process_thread_exit(struct interrupt_frame *frame, uint64_t status)
 	active_contexts = process_group_active_contexts(process->group);
 	if (active_contexts <= 1)
 		return process_exit(frame, status);
+	process_clear_tid(process);
 	process->thread_exit_status = status & 0xffU;
 	process->state = PROCESS_ZOMBIE;
 	return schedule_from(process);
@@ -2679,6 +2712,7 @@ process_exit(struct interrupt_frame *frame, uint64_t status)
 		process->requested_exit_status = status & 0xffU;
 		process_ap_stop(frame, PROCESS_SLICE_EXIT);
 	}
+	process_clear_tid(process);
 	group = process->group;
 	parent = group->parent;
 	tty_console_framebuffer_owner_exit(group->pid);

@@ -1,10 +1,10 @@
 #ifndef ABI_SYSCALL_H
 #define ABI_SYSCALL_H
 
-/* ABI v27. Retired slots: 4–10, 14, 17, 23, 33, 34, 41, 43–47, 49–51, 53, 58,
+/* ABI v28. Retired slots: 4–10, 14, 17, 23, 33, 34, 41, 43–47, 49–51, 53, 58,
  * 63, 67, 69, 81–90, 91–94, 96, 101, 109 and 121.
  * Slots are never reused; rebuild userspace after an ABI change. */
-#define SYSCALL_ABI_VERSION 27U
+#define SYSCALL_ABI_VERSION 28U
 
 #ifdef __ASSEMBLER__
 #define OS_SYSCALL(name, number) .equ name, number ;
@@ -21,6 +21,8 @@ enum os_syscall_number {
 /* Process-private 32-bit wait words: WAIT(address, expected, relative timespec
  * or NULL); WAKE(address, maximum) returns the number released. Aligned words
  * are keyed by process group and virtual address, never across fork. */
+/* SET_TID_ADDRESS(address_or_null) returns TID and replaces the caller's
+ * clear-on-exit word. A missing/unwritable mapping at exit is ignored. */
 #define OS_AT_FDCWD (-100)
 #define OS_WAIT_NOHANG 1U
 #define OS_SOCKET_KIND_UNIX 1U
