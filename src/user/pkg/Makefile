@@ -437,6 +437,58 @@ fribidi-system-check: fribidi-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library fribidi
 
+# Font layout: full runtime gate includes the Fontconfig worker thread.
+PANGO_LIBS := $(addprefix $(BUILD_DIR)/pango/stage/usr/lib/,libpangocairo-1.0.a libpangoft2-1.0.a libpango-1.0.a)
+PANGO_READY := $(BUILD_DIR)/pango/.ready
+.PHONY: pango
+pango: $(PANGO_READY)
+
+$(PANGO_READY): src/tools/builders/build_pango.sh src/tools/builders/meson_cross.py \
+		$(GLIB_READY) $(CAIRO_READY) $(HARFBUZZ_ARCHIVE) $(FRIBIDI_ARCHIVE)
+	sh src/tools/builders/build_pango.sh
+
+PANGO_SMOKE := $(BUILD_DIR)/pango/pango-smoke.elf
+PANGO_SMOKE_STAGE := $(BUILD_DIR)/pango/smoke-stage
+PANGO_SMOKE_PKG := src/tools/pkg/repo/_pkges/pango-smoke-1.54.0.spkg
+$(BUILD_DIR)/pango/pango-smoke.o: src/user/tests/pango-smoke.c \
+		$(PANGO_READY) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/pango/stage/usr/include/pango-1.0 -Isrc/build/cairo/stage/usr/include/cairo -Isrc/build/fontconfig/stage/usr/include -Isrc/build/glib/stage/usr/include/glib-2.0 -Isrc/build/glib/stage/usr/lib/glib-2.0/include -Isrc/build/harfbuzz/stage/usr/include/harfbuzz -c $< -o $@
+
+$(PANGO_SMOKE): $(BUILD_DIR)/pango/pango-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(PANGO_READY) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/pango/pango-smoke.o -Wl,--start-group \
+		$(PANGO_LIBS) $(CAIRO_LIBS) $(HARFBUZZ_ARCHIVE) $(FRIBIDI_ARCHIVE) $(GLIB_LIBS) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: pango-smoke pango-smoke-package
+pango-smoke: $(PANGO_SMOKE)
+pango-smoke-package: $(PANGO_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(PANGO_SMOKE_STAGE)
+	mkdir -p $(PANGO_SMOKE_STAGE)/usr/bin
+	cp $(PANGO_SMOKE) $(PANGO_SMOKE_STAGE)/usr/bin/pango-smoke
+	mkdir -p $(PANGO_SMOKE_STAGE)/usr/share/pango-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		$(PANGO_SMOKE_STAGE)/usr/share/pango-smoke/
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt $(PANGO_SMOKE_STAGE)/usr/share/pango-smoke/
+	cp src/build/pango/source/COPYING $(PANGO_SMOKE_STAGE)/usr/share/pango-smoke/Pango-COPYING
+	$(BUILD_DIR)/pkg/pkg-build pango-smoke 1.54.0 $(PANGO_SMOKE_STAGE) \
+		$(PANGO_SMOKE_PKG) 'PANGO static guest smoke test'
+
+.PHONY: pango-system-check
+pango-system-check: pango-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/pango-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/pango-test-tls/server.key \
+		-out $(BUILD_DIR)/pango-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/pango-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library pango
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)

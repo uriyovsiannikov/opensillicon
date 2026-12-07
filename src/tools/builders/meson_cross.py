@@ -16,6 +16,9 @@ Cflags: -I{root}/src/tools/pkg/repo/_src/twm/deps/libz
 """)
 inc=subprocess.check_output([sys.argv[2],'-print-file-name=include'],text=True).strip()
 cargs=['-U__linux__','-Ulinux','-U__gnu_linux__','-DOPEN_SILLICON','-nostdinc','-I'+inc,'-I'+str(root/'src/build/musl/sysroot/include'),'-O2','-fno-pie','-mno-red-zone','-fno-stack-protector']
+if os.environ.get('OPENSILLICON_SYSTEM_C_HEADERS') == '1':
+ target_headers = str(root/'src/build/musl/sysroot/include')
+ cargs = ['-isystem' + target_headers if arg == '-I' + target_headers else arg for arg in cargs]
 cppargs = list(cargs)
 if os.environ.get('OPENSILLICON_CXX_HEADERS') == '1':
  # Only compiler C++ SDK headers; never its host C/fortify include paths.

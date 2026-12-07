@@ -712,3 +712,16 @@ cross-compilation alone is not sufficient.
   Pango's Fontconfig backend calls g_thread_new during initialization;
   real pthread creation is therefore a concrete runtime gate for the next
   text-layout check, not an optional feature to disable.
+
+### Pango 1.54.0: static build, runtime gate
+
+Pango, PangoFT2 and PangoCairo now build as static archives with the verified
+GLib/Cairo/HarfBuzz/FriBidi stack. Source SHA256:
+`8a9eed75021ee734d7fc0fdf3a65c3bba51dfefe4ae51a9b414a60c70b2d1ed8`.
+`make pango-system-check` installs the package over HTTPS and attempts actual
+Cairo text layout/rendering with Liberation Sans and Cyrillic. The initial
+guest run fails at mandatory `[pango] fontconfig` worker creation: musl
+`__clone` returns ENOSYS, exposed by pthread_create as EAGAIN. This is a
+reproduced blocker, not a runtime pass; threading must work before proceeding.
+The strict upstream build uses system treatment for target musl headers only,
+without suppressing warnings in Pango sources.
