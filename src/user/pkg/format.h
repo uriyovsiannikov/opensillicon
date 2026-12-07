@@ -2,7 +2,8 @@
 #define OPEN_SILLICON_PKG_FORMAT_H
 #include <stddef.h>
 #include <stdint.h>
-#define PKG_MAX_SIZE (16U * 1024U * 1024U)
+/* Static GTK/XFCE executables exceed 16 MiB even without debug sections. */
+#define PKG_MAX_SIZE (64U * 1024U * 1024U)
 #define PKG_MAX_FILES 1024U
 #define PKG_MAX_PACKAGES 256U
 #define PKG_HEADER_SIZE 304U
