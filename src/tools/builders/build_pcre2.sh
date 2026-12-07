@@ -50,3 +50,6 @@ build_component "LIB PCRE2 $version install" make \
 	install-includeHEADERS install-pkgconfigDATA DESTDIR="$base/stage"
 cp "$base/stage/usr/lib/libpcre2-8.a" "$output.tmp"
 mv "$output.tmp" "$output"
+
+# Static consumers use .a and .pc; target /usr paths in .la are not host paths.
+rm -f "$base/stage/usr/lib/libpcre2-8.la"

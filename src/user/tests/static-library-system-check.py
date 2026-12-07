@@ -10,9 +10,9 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf"), default="pcre2")
+parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf", "dbus", "gtk3"), default="pcre2")
 library = parser.parse_args().library
-version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12"}[library]
+version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12", "dbus": "1.16.0", "gtk3": "3.24.43"}[library]
 root = Path(__file__).resolve().parents[3]
 build = root / "src/build"
 output = build / (library + "-system-check")
@@ -107,11 +107,18 @@ try:
                 offset = len(log.read_text(errors="replace"))
                 type_command("doas /bin/pkg update")
                 wait_for(q, "Repository updated:", offset, 60)
+                if library == "gtk3":
+                    offset = len(log.read_text(errors="replace"))
+                    type_command("doas /bin/pkg add twm")
+                    wait_for(q, "Installed twm 1.0.1", offset, 90)
                 offset = len(log.read_text(errors="replace"))
                 type_command(f"doas /bin/pkg add {library}-smoke")
                 wait_for(q, f"Installed {library}-smoke {version}", offset, 60)
                 offset = len(log.read_text(errors="replace"))
-                type_command(library + "-smoke")
+                type_command("dbus-run-session -- dbus-smoke" if library == "dbus" else library + "-smoke")
+                if library == "gtk3":
+                    wait_for(q, "GTK3_WINDOW_DRAWN", offset, 30)
+                    qmp("screendump", {"filename": str(output / "window.png"), "format": "png"})
                 wait_for(q, library.upper() + "_STATIC_OK", offset, 30)
                 wait_for(q, "/# ", offset, 30)
                 print(library.upper() + "_SYSTEM_PASS: static library execution")

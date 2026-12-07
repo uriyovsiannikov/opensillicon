@@ -61,3 +61,6 @@ build_component "LIB fontconfig $version install" make \
 	install DESTDIR="$base/stage"
 cp "$base/stage/usr/lib/libfontconfig.a" "$output.tmp"
 mv "$output.tmp" "$output"
+
+# Static consumers use .a and .pc, without target /usr libtool paths.
+rm -f "$base/stage/usr/lib/libfontconfig.la"

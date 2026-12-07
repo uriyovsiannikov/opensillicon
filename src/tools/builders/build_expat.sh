@@ -16,3 +16,6 @@ build_component 'LIB Expat configure' cmake -S "$source" -B "$base/build" \
  -DEXPAT_WITH_SYS_GETRANDOM=OFF -DEXPAT_DEV_URANDOM=ON
 build_component 'LIB Expat build' cmake --build "$base/build" -j4
 DESTDIR="$base/stage" build_component 'LIB Expat install' cmake --install "$base/build"
+
+# Static consumers use .a and .pc, without target /usr libtool paths.
+rm -f "$base/stage/usr/lib/libexpat.la"

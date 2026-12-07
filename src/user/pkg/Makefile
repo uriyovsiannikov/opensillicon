@@ -124,7 +124,7 @@ GLIB_READY := $(BUILD_DIR)/glib/.ready
 .PHONY: glib
 glib: $(GLIB_READY)
 
-$(GLIB_READY): src/tools/builders/build_glib.sh src/tools/builders/meson_cross.py src/tools/builders/build_helpers.sh \
+$(GLIB_READY): src/tools/builders/build_glib.sh src/tools/builders/patches/glib-opensillicon-credentials.patch src/tools/builders/meson_cross.py src/tools/builders/build_helpers.sh \
 		$(LIBC_ARCHIVE) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) src/mk/common.mk
 	sh src/tools/builders/build_glib.sh
 
@@ -553,6 +553,108 @@ EPOXY_READY := $(BUILD_DIR)/libepoxy/.ready
 libepoxy: $(EPOXY_READY)
 $(EPOXY_READY): src/tools/builders/build_libepoxy.sh src/tools/builders/meson_cross.py $(X11_PREFIX)/lib/libX11.a
 	sh src/tools/builders/build_libepoxy.sh
+
+DBUS_LIBS := $(addprefix $(BUILD_DIR)/dbus/stage/usr/lib/,libdbus-1.a)
+DBUS_READY := $(BUILD_DIR)/dbus/.ready
+.PHONY: dbus
+dbus: $(DBUS_READY)
+
+$(DBUS_READY): src/tools/builders/build_dbus.sh src/tools/builders/meson_cross.py \
+		$(LIBC_ARCHIVE) $(EXPAT_ARCHIVE)
+	sh src/tools/builders/build_dbus.sh
+
+DBUS_SMOKE := $(BUILD_DIR)/dbus/dbus-smoke.elf
+DBUS_SMOKE_STAGE := $(BUILD_DIR)/dbus/smoke-stage
+DBUS_SMOKE_PKG := src/tools/pkg/repo/_pkges/dbus-smoke-1.16.0.spkg
+$(BUILD_DIR)/dbus/dbus-smoke.o: src/user/tests/dbus-smoke.c \
+		$(DBUS_READY) $(GLIB_READY) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/dbus/stage/usr/include/dbus-1.0 -Isrc/build/dbus/stage/usr/lib/dbus-1.0/include -Isrc/build/glib/stage/usr/include/glib-2.0 -Isrc/build/glib/stage/usr/lib/glib-2.0/include -c $< -o $@
+
+$(DBUS_SMOKE): $(BUILD_DIR)/dbus/dbus-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(DBUS_READY) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/dbus/dbus-smoke.o -Wl,--start-group \
+		$(DBUS_LIBS) $(GLIB_LIBS) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: dbus-smoke dbus-smoke-package
+dbus-smoke: $(DBUS_SMOKE)
+dbus-smoke-package: $(DBUS_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(DBUS_SMOKE_STAGE)
+	mkdir -p $(DBUS_SMOKE_STAGE)/usr/bin
+	cp $(DBUS_SMOKE) $(DBUS_SMOKE_STAGE)/usr/bin/dbus-smoke
+	mkdir -p $(DBUS_SMOKE_STAGE)/usr/share/dbus-smoke
+	cp src/build/dbus/stage/usr/bin/* $(DBUS_SMOKE_STAGE)/usr/bin/
+	mkdir -p $(DBUS_SMOKE_STAGE)/usr/share
+	cp -R src/build/dbus/stage/usr/share/dbus-1 $(DBUS_SMOKE_STAGE)/usr/share/
+	cp src/build/dbus/source/COPYING $(DBUS_SMOKE_STAGE)/usr/share/dbus-smoke/COPYING
+	$(BUILD_DIR)/pkg/pkg-build dbus-smoke 1.16.0 $(DBUS_SMOKE_STAGE) \
+		$(DBUS_SMOKE_PKG) 'DBUS static guest smoke test'
+
+.PHONY: dbus-system-check
+dbus-system-check: dbus-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/dbus-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/dbus-test-tls/server.key \
+		-out $(BUILD_DIR)/dbus-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/dbus-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library dbus
+
+AT_SPI_CORE_READY := $(BUILD_DIR)/at-spi2-core/.ready
+AT_SPI_ATK_READY := $(BUILD_DIR)/at-spi2-atk/.ready
+XRANDR_ARCHIVE := $(BUILD_DIR)/xrandr/lib/libXrandr.a
+GTK3_READY := $(BUILD_DIR)/gtk3/.ready
+.PHONY: at-spi2-core at-spi2-atk xrandr gtk3
+at-spi2-core: $(AT_SPI_CORE_READY)
+at-spi2-atk: $(AT_SPI_ATK_READY)
+xrandr: $(XRANDR_ARCHIVE)
+gtk3: $(GTK3_READY)
+
+$(AT_SPI_CORE_READY): src/tools/builders/build_at_spi2_core.sh src/tools/builders/meson_cross.py $(GLIB_READY) $(DBUS_READY)
+	sh src/tools/builders/build_at_spi2_core.sh
+$(AT_SPI_ATK_READY): src/tools/builders/build_at_spi2_atk.sh src/tools/builders/meson_cross.py $(AT_SPI_CORE_READY) $(ATK_READY)
+	sh src/tools/builders/build_at_spi2_atk.sh
+$(XRANDR_ARCHIVE): src/tools/builders/build_xrandr.sh src/tools/builders/meson_cross.py $(XRENDER_ARCHIVE)
+	sh src/tools/builders/build_xrandr.sh
+$(GTK3_READY): src/tools/builders/build_gtk3.sh src/tools/builders/meson_cross.py $(PANGO_READY) $(GDK_PIXBUF_READY) $(AT_SPI_ATK_READY) $(EPOXY_READY) $(XRANDR_ARCHIVE)
+	sh src/tools/builders/build_gtk3.sh
+
+GTK3_SMOKE := $(BUILD_DIR)/gtk3/gtk3-smoke.elf
+GTK3_SMOKE_STAGE := $(BUILD_DIR)/gtk3/smoke-stage
+.PHONY: gtk3-smoke-package
+$(BUILD_DIR)/gtk3/gtk3-smoke.o: src/user/tests/gtk3-smoke.c $(GTK3_READY)
+	$(CC) $(LIBC_CFLAGS) $$(PKG_CONFIG_LIBDIR=$(abspath $(BUILD_DIR)/gtk3/pkgconfig) pkg-config --cflags gtk+-3.0) -c $< -o $@
+$(GTK3_SMOKE): $(BUILD_DIR)/gtk3/gtk3-smoke.o $(LIBC_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o $< \
+		-L$(LIBC_BUILD_DIR) -Wl,--start-group \
+		$$(PKG_CONFIG_LIBDIR=$(abspath $(BUILD_DIR)/gtk3/pkgconfig) pkg-config --libs --static gtk+-3.0) \
+		$(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+gtk3-smoke-package: $(GTK3_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(GTK3_SMOKE_STAGE)
+	mkdir -p $(GTK3_SMOKE_STAGE)/usr/bin $(GTK3_SMOKE_STAGE)/usr/share/gtk3-smoke
+	cp $(GTK3_SMOKE) $(GTK3_SMOKE_STAGE)/usr/bin/gtk3-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt $(GTK3_SMOKE_STAGE)/usr/share/gtk3-smoke/
+	cp src/build/gtk3/source/COPYING $(GTK3_SMOKE_STAGE)/usr/share/gtk3-smoke/GTK-COPYING
+	$(BUILD_DIR)/pkg/pkg-build gtk3-smoke 3.24.43 $(GTK3_SMOKE_STAGE) \
+		src/tools/pkg/repo/_pkges/gtk3-smoke-3.24.43.spkg 'GTK3 static window guest check'
+
+.PHONY: gtk3-system-check
+gtk3-system-check: gtk3-smoke-package $(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/gtk3-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/gtk3-test-tls/server.key -out $(BUILD_DIR)/gtk3-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/gtk3-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library gtk3
 
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \

@@ -30,6 +30,15 @@ if [ ! -f "$source/meson.build" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+# Native peer credentials for GDBus EXTERNAL authentication.
+credentials_patch="$root/src/tools/builders/patches/glib-opensillicon-credentials.patch"
+if patch -d "$source" -p1 --forward --dry-run < "$credentials_patch" >/dev/null 2>&1; then
+ patch -d "$source" -p1 < "$credentials_patch"
+elif ! patch -d "$source" -p1 --reverse --dry-run < "$credentials_patch" >/dev/null 2>&1; then
+ echo "GLib credential patch does not match the pinned source" >&2
+ exit 1
+fi
+
 # Optional locally unpacked host tools, shared with the existing X11 ports.
 PATH="$root/src/build/host-tools/bin:$PATH"
 export PATH
@@ -44,8 +53,15 @@ PKG_CONFIG_PATH=
 PKG_CONFIG_LIBDIR="$base/pkgconfig"
 PKG_CONFIG_SYSROOT_DIR=
 export PKG_CONFIG_PATH PKG_CONFIG_LIBDIR PKG_CONFIG_SYSROOT_DIR
+c_arguments=$(python3 - "$base/cross.ini" "$root/src/include" <<'PYFLAGS'
+import ast,sys
+from pathlib import Path
+line=next(x for x in Path(sys.argv[1]).read_text().splitlines() if x.startswith('c_args = '))
+print(repr(ast.literal_eval(line.split(' = ',1)[1])+['-I'+sys.argv[2]]))
+PYFLAGS
+)
 build_component 'LIB GLib configure' meson setup --reconfigure "$build" "$source" \
- --cross-file "$base/cross.ini" --prefix=/usr --libdir=lib \
+ --cross-file "$base/cross.ini" "-Dc_args=$c_arguments" --prefix=/usr --libdir=lib \
  --default-library=static -Dprefer_static=true --wrap-mode=nodownload -Dtests=false \
  -Dintrospection=disabled -Dnls=disabled -Dman-pages=disabled \
  -Dlibmount=disabled -Dselinux=disabled -Dxattr=false -Dlibelf=disabled

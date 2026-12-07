@@ -50,3 +50,6 @@ build_component "LIB libXrender $version install" make \
 	install DESTDIR="$base/stage"
 cp "$base/stage/usr/lib/libXrender.a" "$output.tmp"
 mv "$output.tmp" "$output"
+
+# Static consumers use .a and .pc, without target /usr libtool paths.
+rm -f "$base/stage/usr/lib/libXrender.la"

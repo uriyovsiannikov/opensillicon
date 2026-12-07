@@ -780,3 +780,66 @@ writes already return EPIPE without raising SIGPIPE. recvmsg accepts
 MSG_CMSG_CLOEXEC while returning no ancillary descriptors. Ancillary send
 requests remain explicitly unsupported. The updated TCP scatter/gather test
 uses these flags; the full two-CPU MUSL_PASS and PTHREAD_NATIVE_OK suite passed.
+
+### GTK 3 window and D-Bus session verification
+
+D-Bus 1.16.0 now builds statically, including dbus-daemon, dbus-run-session and
+CLI tools. Source SHA256 is
+`9f8ca5eb51cbe09951aec8624b86c292990ae2428b41b856e2bed17ec65c8849`
+(from dbus.freedesktop.org/releases/dbus). Its build explicitly disables
+SCM_RIGHTS transport negotiation because native ancillary descriptor transfer
+is not implemented. EXTERNAL authentication remains enabled. The initial
+libdbus guest check passed (DBUS_STATIC_OK): a real session daemon, unique
+client name, RequestName, ListNames, ReleaseName and explicit connection
+shutdown. The test uses a private connection and disables exit-on-disconnect;
+calling dbus_shutdown on the initial shared connection had invoked libdbus's
+documented automatic _exit behavior. The extended guest check also passed GDBUS_STATIC_OK: real GIO/GDBus
+connection and ListNames over its worker threads. It verifies local PID/UID,
+rejects invalid credential data, and reads the real daemon PID/UID through
+GSocket SO_PEERCRED on the authenticated socket.
+
+AT-SPI2 core and bridge 2.38.0 build as static libraries. Core X11 input
+injection is disabled pending libXtst; the GTK2 loadable bridge module is
+omitted while the GTK3 static bridge remains. The private dbind log-domain
+flag is removed from installed public pkg-config metadata. Source SHA256s:
+`84e36c3fe66862133f5fe229772b76aa2526e10de5014a3778f2fa46ce550da5`
+and `cfa008a5af822b36ae6287f18182c40c91dd699c55faa38605881ed175ca464f`.
+libXrandr 1.5.4 also builds statically
+(`1ad5b065375f4a85915aa60611cc6407c060492a214d7f9daf214be752c3b4d3`).
+
+GTK 3.24.43 now builds static GTK/GDK with the X11 backend and built-in input
+methods, using the existing graphics libraries. SHA256:
+`7e04f0648515034b806b74ae5d774d87cffb1a2a96c468cb5be476d51bf2f3c7`.
+Host resource compilers are selected independently of target metadata; the
+host-runnable Python gdbus-codegen comes from target GLib 2.80 to avoid newer
+host-generated API references. Loadable print backends are omitted; printing
+is not available yet. The GTK module-mixing check now handles a failed
+GModule self-open before querying symbols. No warning suppression was added.
+Xlib/XCB still use their earlier single-thread compatibility builds.
+
+The GTK guest package installs over HTTPS and launches a real TinyX server.
+Its window draws Cyrillic text, a blue pixbuf and a button. It verifies a draw,
+mapping/allocation, a programmatic button signal, event-loop completion and
+server cleanup (GTK3_STATIC_OK). The second pass has no GModule criticals.
+A QMP screenshot was inspected at `src/build/gtk3-system-check/window.png`.
+This does not yet verify a WM, actual mouse/keyboard input, focus, clipboard,
+menus or dialogs, so the complete GTK milestone remains open.
+
+The stripped-debug GTK smoke executable is about 23 MB. The package bound is
+raised from 16 to 64 MiB to support static GTK/XFCE binaries, without changing
+the archive layout. The guest installed and ran its >16 MiB package; a host
+check confirmed that a 64 MiB payload plus archive overhead is rejected and
+no output package is created. The bound remains enforced for files, archives,
+HTTP downloads and package sizes declared in the index.
+
+The GDBus test initially rejected EXTERNAL because GLib had no credential
+backend for this OS. A pinned GLib patch now adds an OpenSillicon credentials
+type backed by `struct os_unix_ucred` and the existing native SO_PEERCRED
+operation. It enables local identity and socket peer credentials, and retains
+invalid PID/UID/GID checks. It does not enable SCM credentials, credential
+spoofing, or a Linux platform personality. Existing enum values are preserved.
+The patch is applied and reverse-checked by the GLib recipe.
+
+New Autotools static stages omit installed .la files; .a and .pc are the build
+interfaces. Their /usr libtool dependency paths otherwise made a downstream
+link search the host /usr/lib for PCRE2/libffi metadata.

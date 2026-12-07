@@ -49,3 +49,6 @@ build_component "LIB libffi $version install" make \
 	install DESTDIR="$base/stage"
 cp "$base/stage/usr/lib/libffi.a" "$output.tmp"
 mv "$output.tmp" "$output"
+
+# Static consumers use .a and .pc; target /usr paths in .la are not host paths.
+rm -f "$base/stage/usr/lib/libffi.la"
