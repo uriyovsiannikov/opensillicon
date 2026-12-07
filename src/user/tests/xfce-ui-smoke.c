@@ -21,8 +21,8 @@
 #include <unistd.h>
 static unsigned draws, clicks;
 static GtkWidget *window, *button;
-static int passed, with_wm, input_ready;
-static pid_t window_manager=-1;
+static int passed, with_wm, with_panel, input_ready;
+static pid_t window_manager=-1, panel_process=-1;
 static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
  (void)widget; (void)cr; (void)data;
@@ -35,6 +35,28 @@ static void clicked(GtkButton *widget, gpointer data)
  (void)data;
  clicks++;
  gtk_button_set_label(widget, "GTK signal OK");
+}
+static int panel_dock_mapped(Display *display)
+{
+ Atom actual; int format; unsigned long count,after; unsigned char *value=NULL;
+ int found=0;
+ if(XGetWindowProperty(display,DefaultRootWindow(display),XInternAtom(display,"_NET_CLIENT_LIST",False),
+  0,1024,False,XA_WINDOW,&actual,&format,&count,&after,&value)==Success && format==32 && value) {
+  Window *clients=(Window *)value;
+  for(unsigned long i=0;i<count;i++) {
+   unsigned char *types=NULL; unsigned long n,left; int f; Atom a;
+   if(XGetWindowProperty(display,clients[i],XInternAtom(display,"_NET_WM_WINDOW_TYPE",False),
+    0,32,False,XA_ATOM,&a,&f,&n,&left,&types)==Success && f==32 && types) {
+    for(unsigned long j=0;j<n;j++) if(((Atom *)types)[j]==XInternAtom(display,"_NET_WM_WINDOW_TYPE_DOCK",False)) {
+     XWindowAttributes attr;
+     if(XGetWindowAttributes(display,clients[i],&attr) && attr.map_state==IsViewable && attr.width>=300 && attr.height>=24) found=1;
+    }
+   }
+   if(types) XFree(types);
+  }
+ }
+ if(value) XFree(value);
+ return found;
 }
 static gboolean finish(gpointer data)
 {
@@ -52,6 +74,13 @@ static gboolean finish(gpointer data)
   if(children) XFree(children);
   passed=passed && input_ready && framed;
   if(!framed) fprintf(stderr,"XFWM4_FRAME_FAIL\n");
+  if(with_panel) {
+   int status=0;
+   int alive=panel_process>0 && waitpid(panel_process,&status,WNOHANG)==0;
+   int dock=panel_dock_mapped(display);
+   passed=passed && alive && dock;
+   if(!alive || !dock) fprintf(stderr,"XFCE_PANEL_FAIL alive=%d dock=%d status=%d\n",alive,dock,status);
+  }
  }
  gtk_main_quit();
  return G_SOURCE_REMOVE;
@@ -76,6 +105,14 @@ static gboolean input_ready_check(gpointer data)
  gtk_window_present(GTK_WINDOW(window));
  gdk_display_flush(gdk_display_get_default());
  input_ready=1;
+ if(with_panel) {
+  panel_process=fork();
+  if(panel_process==0) {
+   setenv("PANEL_DEBUG","module",1);
+   execl("/usr/bin/xfce4-panel","xfce4-panel","--disable-wm-check",(char *)NULL);
+   _exit(127);
+  }
+ }
  puts("XFWM4_INPUT_READY");
  return G_SOURCE_REMOVE;
 }
@@ -208,7 +245,8 @@ static int settings_check(void)
 int main(int argc, char **argv)
 {
  int framebuffer=0, status, result=1;
- with_wm=argc>1 && !strcmp(argv[1],"--with-wm");
+ with_panel=argc>1 && !strcmp(argv[1],"--with-panel");
+ with_wm=with_panel || (argc>1 && !strcmp(argv[1],"--with-wm"));
  if(with_wm) {
   argc=1; argv[1]=NULL;
   setenv("FONTCONFIG_FILE","/usr/share/xfwm4-smoke/fonts.conf",1);
@@ -254,11 +292,15 @@ int main(int argc, char **argv)
  g_signal_connect(window,"draw",G_CALLBACK(draw),NULL);
  gtk_widget_show_all(window);
  if(with_wm) g_timeout_add(100,input_ready_check,NULL);
- g_timeout_add(with_wm ? 10000 : 2000,finish,NULL);
+ g_timeout_add(with_panel ? 25000 : with_wm ? 10000 : 2000,finish,NULL);
  gtk_main();
  result=passed ? 0 : 1;
  gtk_widget_destroy(window);
 cleanup:
+ if(panel_process>0) {
+  kill(panel_process,SIGTERM); kill(panel_process,SIGKILL);
+  while(waitpid(panel_process,&status,0)<0 && errno==EINTR) {}
+ }
  if(window_manager>0) {
   kill(window_manager,SIGTERM); kill(window_manager,SIGKILL);
   while(waitpid(window_manager,&status,0)<0 && errno==EINTR) {}
@@ -270,7 +312,7 @@ cleanup:
  framebuffer=1; ioctl(STDOUT_FILENO,OS_TIOCSFB,&framebuffer);
  FcConfigDestroy(fonts);
  stop_settings_daemon();
- if(!result) puts(with_wm ? "XFWM4_STATIC_OK" : "XFCE-UI_STATIC_OK");
+ if(!result) puts(with_panel ? "XFCE4-PANEL_STATIC_OK" : with_wm ? "XFWM4_STATIC_OK" : "XFCE-UI_STATIC_OK");
  else fprintf(stderr,"XFCE_UI_FAIL draws=%u clicks=%u\n",draws,clicks);
  return result;
 }

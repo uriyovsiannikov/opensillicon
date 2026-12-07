@@ -1,0 +1,83 @@
+--- a/panel/panel-module.c
++++ b/panel/panel-module.c
+@@ -31,6 +31,10 @@
+ #include <gmodule.h>
+ #include <libxfce4util/libxfce4util.h>
+ 
++#ifdef OPEN_SILLICON
++#include "panel-static-plugins.h"
++#endif
++
+ #ifdef HAVE_GTK_LAYER_SHELL
+ #include <gtk-layer-shell.h>
+ #else
+@@ -181,6 +185,13 @@
+   panel_return_val_if_fail (module->plugin_type == G_TYPE_NONE, FALSE);
+   panel_return_val_if_fail (module->construct_func == NULL, FALSE);
+ 
++#ifdef OPEN_SILLICON
++  init_func = os_panel_static_lookup (type_module->name);
++  if (init_func == NULL)
++    return FALSE;
++  module->plugin_type = init_func (type_module, &make_resident);
++  return module->plugin_type != G_TYPE_NONE;
++#else
+   /* open the module */
+   module->library = g_module_open (module->filename, G_MODULE_BIND_LOCAL);
+   if (G_UNLIKELY (module->library == NULL))
+@@ -233,6 +244,7 @@
+     }
+ 
+   return TRUE;
++#endif
+ }
+ 
+ 
+@@ -245,11 +257,15 @@
+   panel_return_if_fail (PANEL_IS_MODULE (module));
+   panel_return_if_fail (G_IS_TYPE_MODULE (module));
+   panel_return_if_fail (module->mode == PANEL_MODULE_RUN_MODE_INTERNAL);
++#ifndef OPEN_SILLICON
+   panel_return_if_fail (module->library != NULL);
++#endif
+   panel_return_if_fail (module->plugin_type != G_TYPE_NONE
+                         || module->construct_func != NULL);
+ 
++#ifndef OPEN_SILLICON
+   g_module_close (module->library);
++#endif
+ 
+   /* reset plugin state */
+   module->library = NULL;
+@@ -330,8 +346,13 @@
+   module_name = xfce_rc_read_entry_untranslated (rc, "X-XFCE-Module", NULL);
+   if (G_LIKELY (module_name != NULL))
+     {
++#ifdef OPEN_SILLICON
++      path = g_strdup (module_name);
++      found = os_panel_static_lookup (module_name) != NULL;
++#else
+       path = g_module_build_path (libdir, module_name);
+       found = g_file_test (path, G_FILE_TEST_EXISTS);
++#endif
+ 
+       if (G_LIKELY (found))
+         {
+@@ -341,6 +362,9 @@
+ 
+           /* run mode of the module, by default everything runs in
+            * the wrapper, unless defined otherwise or unsupported */
++#ifdef OPEN_SILLICON
++          module->mode = PANEL_MODULE_RUN_MODE_INTERNAL;
++#else
+           if (forced_mode != PANEL_MODULE_RUN_MODE_INTERNAL
+               && (WINDOWING_IS_X11 () || gtk_layer_is_supported ())
+               && (forced_mode == PANEL_MODULE_RUN_MODE_EXTERNAL
+@@ -352,6 +376,7 @@
+             }
+           else
+             module->mode = PANEL_MODULE_RUN_MODE_INTERNAL;
++#endif
+         }
+       else
+         {

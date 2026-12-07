@@ -10,9 +10,9 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf", "dbus", "gtk3", "xfce-ui", "xfwm4"), default="pcre2")
+parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf", "dbus", "gtk3", "xfce-ui", "xfwm4", "xfce4-panel"), default="pcre2")
 library = parser.parse_args().library
-version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12", "dbus": "1.16.0", "gtk3": "3.24.43", "xfce-ui": "4.20.0", "xfwm4": "4.20.0"}[library]
+version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12", "dbus": "1.16.0", "gtk3": "3.24.43", "xfce-ui": "4.20.0", "xfwm4": "4.20.0", "xfce4-panel": "4.20.0"}[library]
 root = Path(__file__).resolve().parents[3]
 build = root / "src/build"
 output = build / (library + "-system-check")
@@ -109,27 +109,34 @@ try:
                 offset = len(log.read_text(errors="replace"))
                 type_command("doas /bin/pkg update")
                 wait_for(q, "Repository updated:", offset, 60)
-                if library in ("gtk3", "xfce-ui", "xfwm4"):
+                if library in ("gtk3", "xfce-ui", "xfwm4", "xfce4-panel"):
                     offset = len(log.read_text(errors="replace"))
                     type_command("doas /bin/pkg add twm")
                     wait_for(q, "Installed twm 1.0.1", offset, 90)
-                if library in ("xfce-ui", "xfwm4"):
+                if library in ("xfce-ui", "xfwm4", "xfce4-panel"):
                     offset = len(log.read_text(errors="replace"))
                     type_command("doas /bin/pkg add dbus-smoke")
                     wait_for(q, "Installed dbus-smoke 1.16.0", offset, 90)
-                if library == "xfwm4":
+                if library in ("xfwm4", "xfce4-panel"):
                     offset = len(log.read_text(errors="replace"))
                     type_command("doas /bin/pkg add xfce-ui-smoke")
                     wait_for(q, "Installed xfce-ui-smoke 4.20.0", offset, 90)
+                if library == "xfce4-panel":
+                    offset = len(log.read_text(errors="replace"))
+                    type_command("doas /bin/pkg add xfwm4-smoke")
+                    wait_for(q, "Installed xfwm4-smoke 4.20.0", offset, 90)
                 offset = len(log.read_text(errors="replace"))
                 type_command(f"doas /bin/pkg add {library}-smoke")
                 wait_for(q, f"Installed {library}-smoke {version}", offset, 60)
                 offset = len(log.read_text(errors="replace"))
-                type_command("dbus-run-session -- xfce-ui-smoke --with-wm" if library == "xfwm4" else "dbus-run-session -- " + library + "-smoke" if library in ("dbus", "xfce-ui") else library + "-smoke")
-                if library == "xfwm4":
+                type_command("dbus-run-session -- xfce-ui-smoke --with-panel" if library == "xfce4-panel" else "dbus-run-session -- xfce-ui-smoke --with-wm" if library == "xfwm4" else "dbus-run-session -- " + library + "-smoke" if library in ("dbus", "xfce-ui") else library + "-smoke")
+                if library in ("xfwm4", "xfce4-panel"):
                     wait_for(q, "XFWM4_INPUT_READY", offset, 45)
                     qmp("human-monitor-command", {"command-line": "sendkey spc 100"})
-                    time.sleep(0.3)
+                    if library == "xfce4-panel":
+                        for name in ("applicationsmenu", "tasklist", "clock"):
+                            wait_for(q, "name=" + name + ", id=", offset, 20)
+                    time.sleep(0.5)
                     qmp("screendump", {"filename": str(output / "window.png"), "format": "png"})
                 elif library in ("gtk3", "xfce-ui"):
                     wait_for(q, library.upper() + "_WINDOW_DRAWN", offset, 45)

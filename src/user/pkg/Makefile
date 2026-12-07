@@ -1367,3 +1367,49 @@ src/tools/pkg/repo/_pkges/xmms-1.2.11.spkg: $(XMMS_BUILD)/xmms \
 .PHONY: check-pkg
 check-pkg:
 	python3 src/tools/checks/pkg.py
+GARCON_ARCHIVE := $(BUILD_DIR)/garcon/lib/libgarcon-1.a
+EXO_ARCHIVE := $(BUILD_DIR)/exo/lib/libexo-2.a
+DISPLAY_INFO_READY := $(BUILD_DIR)/libdisplay-info/.ready
+XFCE_WINDOWING_READY := $(BUILD_DIR)/libxfce4windowing/.ready
+XFCE_PANEL_BINARY := $(BUILD_DIR)/xfce4-panel/xfce4-panel
+.PHONY: garcon exo libdisplay-info libxfce4windowing xfce4-panel
+garcon: $(GARCON_ARCHIVE)
+exo: $(EXO_ARCHIVE)
+libdisplay-info: $(DISPLAY_INFO_READY)
+libxfce4windowing: $(XFCE_WINDOWING_READY)
+xfce4-panel: $(XFCE_PANEL_BINARY)
+$(GARCON_ARCHIVE): src/tools/builders/build_garcon.sh src/tools/builders/meson_cross.py $(LIBXFCE4UI_ARCHIVE)
+	sh src/tools/builders/build_garcon.sh
+$(EXO_ARCHIVE): src/tools/builders/build_exo.sh src/tools/builders/meson_cross.py $(LIBXFCE4UI_ARCHIVE)
+	sh src/tools/builders/build_exo.sh
+$(DISPLAY_INFO_READY): src/tools/builders/build_libdisplay_info.sh src/tools/builders/meson_cross.py $(LIBC_ARCHIVE)
+	sh src/tools/builders/build_libdisplay_info.sh
+$(XFCE_WINDOWING_READY): src/tools/builders/build_libxfce4windowing.sh src/tools/builders/build_xfce_dev_tools.sh src/tools/builders/meson_cross.py $(DISPLAY_INFO_READY) $(WNCK_READY) $(XRANDR_ARCHIVE)
+	sh src/tools/builders/build_libxfce4windowing.sh
+$(XFCE_PANEL_BINARY): src/tools/builders/build_xfce4_panel.sh src/tools/builders/xfce_panel_static.py src/tools/builders/patches/xfce4-panel-opensillicon-static.patch $(GARCON_ARCHIVE) $(EXO_ARCHIVE) $(XFCE_WINDOWING_READY)
+	sh src/tools/builders/build_xfce4_panel.sh
+
+XFCE_PANEL_SMOKE_STAGE := $(BUILD_DIR)/xfce4-panel/smoke-stage
+.PHONY: xfce4-panel-smoke-package xfce4-panel-system-check
+xfce4-panel-smoke-package: $(XFCE_PANEL_BINARY) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(XFCE_PANEL_SMOKE_STAGE)
+	mkdir -p $(XFCE_PANEL_SMOKE_STAGE)/usr/bin $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4 \
+		$(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml \
+		$(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/menus $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4-panel-smoke
+	cp $(XFCE_PANEL_BINARY) $(XFCE_PANEL_SMOKE_STAGE)/usr/bin/xfce4-panel
+	strip --strip-debug $(XFCE_PANEL_SMOKE_STAGE)/usr/bin/xfce4-panel
+	cp -R src/build/xfce4-panel/stage/usr/share/xfce4/panel $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4/
+	cp src/build/garcon/stage/usr/etc/xdg/menus/xfce-applications.menu $(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/menus/
+	cp src/user/tests/xfce-panel-default.xml $(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+	cp src/build/xfce4-panel/source/COPYING $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4-panel-smoke/
+	$(BUILD_DIR)/pkg/pkg-build xfce4-panel-smoke 4.20.0 $(XFCE_PANEL_SMOKE_STAGE) \
+		src/tools/pkg/repo/_pkges/xfce4-panel-smoke-4.20.0.spkg 'Static XFCE panel with builtin plugins guest check'
+xfce4-panel-system-check: xfce-ui-smoke-package xfwm4-smoke-package xfce4-panel-smoke-package $(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/xfce4-panel-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/xfce4-panel-test-tls/server.key -out $(BUILD_DIR)/xfce4-panel-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/xfce4-panel-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library xfce4-panel

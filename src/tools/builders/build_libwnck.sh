@@ -43,6 +43,13 @@ if get_option('default_library') != 'static'
   libwnck_ldflags += '-Wl,--version-script,@0@/@1@'.format(meson.current_source_dir(), mapfile)
 endif""")
 p.write_text(s)
+# An archive constructor is not retained unless a normal object references it.
+p=Path(sys.argv[1]).parent / 'util.c'
+s=p.read_text()
+if '  libwnck_get_resource ();' not in s:
+ s=s.replace('void\n_wnck_init (void)', 'GResource *libwnck_get_resource (void);\n\nvoid\n_wnck_init (void)')
+ s=s.replace('      bindtextdomain (GETTEXT_PACKAGE, WNCK_LOCALEDIR);', '      libwnck_get_resource ();\n      bindtextdomain (GETTEXT_PACKAGE, WNCK_LOCALEDIR);')
+ p.write_text(s)
 PYBUILD
 
 # Optional locally unpacked host tools, shared with the existing X11 ports.

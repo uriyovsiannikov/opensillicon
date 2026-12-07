@@ -925,3 +925,35 @@ physical allocation to align to its entire size. Unhandled user exceptions
 log PID, vector, RIP, RSP and error code. This is a fixed allocated stack,
 not demand stack growth. The complete musl guest suite passed after the
 change, in addition to the actual xfwm4 window/input check.
+
+### Static panel and windowing libraries
+
+Garcon 4.20.0, Exo 4.20.0, libdisplay-info 0.2.0 and libxfce4windowing
+4.20.0 now build as native static libraries. The build host supplies
+hwdata's pnp.ids for libdisplay-info's generated manufacturer table.
+libxfce4windowing uses the pinned XFCE dev-tools 4.20.0 Python visibility
+generator on the host; X11 is enabled, Wayland and introspection disabled.
+The recipes pin source hashes and isolate target dependency metadata.
+
+xfce4-panel 4.20.0 now links all eleven released plugins into the static
+executable. Each archive has a distinct registration symbol; a native
+registry maps the existing desktop metadata to upstream GTypeModule
+initializers. Native plugins run internally. No shared objects or dynamic
+loader are introduced. Plugins build before the panel, and mutually
+referencing archives are rescanned in a linker group.
+
+The native guest check passes XFCE4-PANEL_STATIC_OK. It runs xfconfd,
+xfwm4, the GTK dialog and the real panel together, observes construction of
+applicationsmenu/tasklist/clock, checks a mapped EWMH dock window and a live
+panel process, and activates the dialog button through the QEMU keyboard.
+The screenshot `src/build/xfce4-panel-system-check/window.png` was inspected:
+Applications, the task button and date/time are visible. The other eight
+plugins are linked but have not yet been exercised in the guest. Menu
+interaction, icon themes, session startup, desktop and file-manager checks
+remain pending. Missing accessibility/system buses still produce warnings.
+
+The first tasklist run exposed an unretained libwnck resource constructor:
+its fallback PNG was absent and the panel aborted. A normal reference from
+_wnck_init now retains the resource object in static consumers. Both the
+resource accessor and constructor are present in the linked panel, and the
+rerun passed with the real tasklist visible.
