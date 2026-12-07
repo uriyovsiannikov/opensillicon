@@ -5,7 +5,7 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 . "$root/src/tools/builders/build_helpers.sh"
 # The full X11 driver holds this same lock; the library-only entry point
 # must also serialize access to its shared configure/build directories.
-if [ "${1:-full}" = font-libraries ]; then
+if [ "${1:-full}" = font-libraries ] || [ "${1:-full}" = image-libraries ]; then
     mkdir -p "$root/src/build/x11"
     exec 9>"$root/src/build/x11/.build.lock"
     flock 9
@@ -55,6 +55,18 @@ for header in jpeglib.h jmorecfg.h jerror.h; do
     install -m644 "$root/src/tools/pkg/repo/_src/twm/deps/libjpeg-turbo/src/$header" "$prefix/include/$header"
 done
 install -m644 "$root/src/build/x11/jpeg-static/jconfig.h" "$prefix/include/jconfig.h"
+mkdir -p "$prefix/lib/pkgconfig"
+cat > "$prefix/lib/pkgconfig/libjpeg.pc" <<EOF
+prefix=$prefix
+Name: libjpeg
+Description: OpenSillicon static libjpeg-turbo
+Version: 3.2.0
+Libs: -L${prefix}/lib -ljpeg
+Cflags: -I${prefix}/include
+EOF
+if [ "${1:-full}" = image-libraries ]; then
+    exit 0
+fi
 
 mkdir -p "$root/src/build/x11/imlib2"
 cd "$root/src/build/x11/imlib2"

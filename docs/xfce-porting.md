@@ -749,3 +749,26 @@ and TLS isolation, broadcasts conditions, checks 4,000 protected increments,
 joins all workers, then creates/joins 32 more workers (36,000 total increments).
 The complete existing MUSL_PASS regression suite also passed. Pango is being
 rechecked against this runtime; its earlier failure above records the baseline.
+
+### Pango runtime pass and GTK build dependencies
+
+After native threading, `make pango-system-check` passed in the two-CPU guest
+(PANGO_STATIC_OK): real Fontconfig worker creation, PangoCairo layout of
+`XFCE 4.20 — Привет`, positive bounds and nonblack rendered pixels.
+
+GdkPixbuf 2.42.12 now builds statically with built-in PNG, JPEG, GIF, XPM and
+other upstream loaders; TIFF is disabled. SHA256:
+`b9505b3445b9a7e48ced34760c3bcb73e966df3ac94c95a148cb669ab748e3c7`.
+GIO MIME sniffing is disabled in favor of its upstream loader signatures;
+shared-mime-info is not yet packaged. A narrow Meson change preserves the
+PNG/JPEG dependencies of merged static loaders when linking tools. The
+existing image recipe now has a locked image-libraries mode and JPEG metadata.
+`make gdk-pixbuf-system-check` passed: PNG encode/decode, exact RGBA pixels
+after nearest scaling, and JPEG encode/decode with color tolerance. Both
+packages were installed over HTTPS before their guest checks.
+
+ATK 2.38.0 (`ac4de2a4ef4bd5665052952fe169657e65e895c5057dffb3c2a810f6191a0c36`)
+and libepoxy 1.5.10 (`072cda4b59dd098bba8c2363a6247299db1fa89411dc221c8b81b8ee8192e623`)
+also build as static archives for GTK. These are build checks only. Epoxy
+includes GLX dispatch; there is no OpenGL provider or GPU acceleration yet.
+GTK, its AT-SPI bridge and the XFCE components are still pending.

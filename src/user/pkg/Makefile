@@ -489,6 +489,71 @@ pango-system-check: pango-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library pango
 
+# PNG and JPEG from the existing static image recipe.
+$(X11_PREFIX)/lib/libjpeg.a: $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) src/tools/builders/build_feh.sh
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH sh src/tools/builders/build_feh.sh image-libraries
+
+GDK_PIXBUF_LIBS := $(addprefix $(BUILD_DIR)/gdk-pixbuf/stage/usr/lib/,libgdk_pixbuf-2.0.a)
+GDK_PIXBUF_READY := $(BUILD_DIR)/gdk-pixbuf/.ready
+.PHONY: gdk-pixbuf
+gdk-pixbuf: $(GDK_PIXBUF_READY)
+
+$(GDK_PIXBUF_READY): src/tools/builders/build_gdk_pixbuf.sh src/tools/builders/meson_cross.py \
+		$(GLIB_READY) $(X11_PREFIX)/lib/libjpeg.a
+	sh src/tools/builders/build_gdk_pixbuf.sh
+
+GDK_PIXBUF_SMOKE := $(BUILD_DIR)/gdk-pixbuf/gdk-pixbuf-smoke.elf
+GDK_PIXBUF_SMOKE_STAGE := $(BUILD_DIR)/gdk-pixbuf/smoke-stage
+GDK_PIXBUF_SMOKE_PKG := src/tools/pkg/repo/_pkges/gdk-pixbuf-smoke-2.42.12.spkg
+$(BUILD_DIR)/gdk-pixbuf/gdk-pixbuf-smoke.o: src/user/tests/gdk-pixbuf-smoke.c \
+		$(GDK_PIXBUF_READY) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/gdk-pixbuf/stage/usr/include/gdk-pixbuf-2.0 -Isrc/build/glib/stage/usr/include/glib-2.0 -Isrc/build/glib/stage/usr/lib/glib-2.0/include -c $< -o $@
+
+$(GDK_PIXBUF_SMOKE): $(BUILD_DIR)/gdk-pixbuf/gdk-pixbuf-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(GDK_PIXBUF_READY) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/gdk-pixbuf/gdk-pixbuf-smoke.o -Wl,--start-group \
+		$(GDK_PIXBUF_LIBS) $(X11_PREFIX)/lib/libpng16.a $(X11_PREFIX)/lib/libjpeg.a $(LIBZ_ARCHIVE) $(GLIB_LIBS) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: gdk-pixbuf-smoke gdk-pixbuf-smoke-package
+gdk-pixbuf-smoke: $(GDK_PIXBUF_SMOKE)
+gdk-pixbuf-smoke-package: $(GDK_PIXBUF_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(GDK_PIXBUF_SMOKE_STAGE)
+	mkdir -p $(GDK_PIXBUF_SMOKE_STAGE)/usr/bin
+	cp $(GDK_PIXBUF_SMOKE) $(GDK_PIXBUF_SMOKE_STAGE)/usr/bin/gdk-pixbuf-smoke
+	mkdir -p $(GDK_PIXBUF_SMOKE_STAGE)/usr/share/gdk-pixbuf-smoke
+	cp src/build/gdk-pixbuf/source/COPYING $(GDK_PIXBUF_SMOKE_STAGE)/usr/share/gdk-pixbuf-smoke/COPYING
+	$(BUILD_DIR)/pkg/pkg-build gdk-pixbuf-smoke 2.42.12 $(GDK_PIXBUF_SMOKE_STAGE) \
+		$(GDK_PIXBUF_SMOKE_PKG) 'GDK_PIXBUF static guest smoke test'
+
+.PHONY: gdk-pixbuf-system-check
+gdk-pixbuf-system-check: gdk-pixbuf-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/gdk-pixbuf-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/gdk-pixbuf-test-tls/server.key \
+		-out $(BUILD_DIR)/gdk-pixbuf-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/gdk-pixbuf-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library gdk-pixbuf
+
+# GTK accessibility and GL dispatch build dependencies.
+ATK_READY := $(BUILD_DIR)/atk/.ready
+.PHONY: atk
+atk: $(ATK_READY)
+$(ATK_READY): src/tools/builders/build_atk.sh src/tools/builders/meson_cross.py $(GLIB_READY)
+	sh src/tools/builders/build_atk.sh
+
+EPOXY_READY := $(BUILD_DIR)/libepoxy/.ready
+.PHONY: libepoxy
+libepoxy: $(EPOXY_READY)
+$(EPOXY_READY): src/tools/builders/build_libepoxy.sh src/tools/builders/meson_cross.py $(X11_PREFIX)/lib/libX11.a
+	sh src/tools/builders/build_libepoxy.sh
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
