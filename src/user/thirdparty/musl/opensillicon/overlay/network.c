@@ -86,7 +86,10 @@ long __os_network(long n,long a,long b,long c,long d,long e,long f)
   long kind=call(SYSCALL_SOCKET_KIND,a,0,0,0,0,0);
   if(kind<0) return kind;
   if(kind!=OS_SOCKET_KIND_UDP) {
-   if(c) return -EOPNOTSUPP;
+   /* Native stream writes return EPIPE without generating SIGPIPE.
+    * Receives deliver no ancillary descriptors, so CLOEXEC is vacuous. */
+   long allowed=n==SYS_sendmsg ? MSG_NOSIGNAL : MSG_CMSG_CLOEXEC;
+   if(c & ~allowed) return -EOPNOTSUPP;
    if(n==SYS_sendmsg) {
     if(msg->msg_controllen) return -EOPNOTSUPP;
     if(msg->msg_name) return -EISCONN;
@@ -174,7 +177,7 @@ long __os_network(long n,long a,long b,long c,long d,long e,long f)
   r=call(op,a,(long)&ep,sizeof ep,0,0,0);
   return r<0 ? r : to_address(&ep,b,c);
  case SYS_sendto:
-  if(kind==OS_SOCKET_KIND_UDP) d &= ~MSG_NOSIGNAL;
+  d &= ~MSG_NOSIGNAL; /* Native writes do not generate SIGPIPE. */
   if(c<0) return -EINVAL;
   if(d) return -EOPNOTSUPP;
   if(unix_socket || tcp) {

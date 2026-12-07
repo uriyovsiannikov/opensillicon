@@ -1586,12 +1586,12 @@ static int network_check(void)
  for(size_t i=0;i<sizeof large_message;i++) large_message[i]=(unsigned char)(i*13+7);
  struct iovec stream_vectors[2]={{large_message,23},{large_message+23,sizeof large_message-23}};
  struct msghdr stream_header={.msg_iov=stream_vectors,.msg_iovlen=2};
- CHECK(sendmsg(peer,&stream_header,0)==sizeof large_message);
+ CHECK(sendmsg(peer,&stream_header,MSG_NOSIGNAL)==sizeof large_message);
  int status;
  stream_vectors[0]=(struct iovec){large_reply,31};
  stream_vectors[1]=(struct iovec){large_reply+31,sizeof large_reply-31};
  stream_header.msg_flags=123;
- CHECK(recvmsg(peer,&stream_header,0)==sizeof large_reply && stream_header.msg_flags==0 &&
+ CHECK(recvmsg(peer,&stream_header,MSG_CMSG_CLOEXEC)==sizeof large_reply && stream_header.msg_flags==0 &&
      stream_header.msg_controllen==0 && !memcmp(large_message,large_reply,sizeof large_reply));
  CHECK(send(peer,large_message,sizeof large_message,0)==sizeof large_message);
  size_t scalar_received=0;

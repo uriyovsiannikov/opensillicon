@@ -772,3 +772,11 @@ and libepoxy 1.5.10 (`072cda4b59dd098bba8c2363a6247299db1fa89411dc221c8b81b8ee81
 also build as static archives for GTK. These are build checks only. Epoxy
 includes GLX dispatch; there is no OpenGL provider or GPU acceleration yet.
 GTK, its AT-SPI bridge and the XFCE components are still pending.
+
+### Stream flags needed by D-Bus
+
+The musl stream send/sendmsg adapters now accept MSG_NOSIGNAL; native stream
+writes already return EPIPE without raising SIGPIPE. recvmsg accepts
+MSG_CMSG_CLOEXEC while returning no ancillary descriptors. Ancillary send
+requests remain explicitly unsupported. The updated TCP scatter/gather test
+uses these flags; the full two-CPU MUSL_PASS and PTHREAD_NATIVE_OK suite passed.
