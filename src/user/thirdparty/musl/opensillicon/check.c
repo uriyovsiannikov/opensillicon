@@ -2012,6 +2012,8 @@ static int rename_check(void)
  CHECK(write(source,"new",3)==3 && write(target,"old",3)==3);
  struct stat before,after;
  CHECK(fstat(source,&before)==0);
+ CHECK(fsync(source)==0 && fdatasync(source)==0);
+ CHECK(fdatasync(-1)==-1 && errno==EBADF);
  CHECK(rename(from,to)==0 && stat(to,&after)==0 && after.st_ino==before.st_ino);
  char bytes[4]={0};
  CHECK(lseek(target,0,SEEK_SET)==0 && read(target,bytes,3)==3 && !strcmp(bytes,"old"));

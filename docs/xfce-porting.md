@@ -867,3 +867,9 @@ The new guest checks cover new-name/replacement/self operations, inode
 identity, held old/new file descriptions, missing paths, cross-mount/trailing
 slash/type errors, and replacement across separate directory blocks after
 120 padding entries. The XFCE settings/GUI check is being retried.
+
+xfconfd's XML flush also required fdatasync. The musl adapter now routes it
+to native fsync, a stronger operation, with actual errors preserved. The
+full MUSL_PASS suite passed again, including successful fsync/fdatasync on
+the test file and EBADF on an invalid descriptor. Static xfconfd/query links
+now depend explicitly on libc.a so subsequent adapter fixes reach those tools.

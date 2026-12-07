@@ -311,6 +311,7 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
  case SYS_umask: s=SYSCALL_UMASK; break;
  case SYS_close: s=SYSCALL_CLOSE; break;
  case SYS_lseek: s=SYSCALL_LSEEK; break;
+ case SYS_fdatasync: /* Full native fsync also satisfies the data-only contract. */
  case SYS_fsync: s=SYSCALL_FSYNC; break;
  case SYS_sync: s=SYSCALL_SYNC; break;
  case SYS_munmap: s=SYSCALL_MUNMAP; break;
