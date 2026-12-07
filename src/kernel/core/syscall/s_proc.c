@@ -139,6 +139,9 @@ syscall_proc_bsp(struct interrupt_frame *frame)
 	uint64_t error = 0;
 
 	switch (number) {
+	case SYSCALL_THREAD_CREATE:
+		frame = process_thread_create(frame, &error);
+		break;
 	case SYSCALL_SET_TID_ADDRESS: {
 		int64_t result = process_set_tid_address(frame->rdi);
 		if (result < 0)

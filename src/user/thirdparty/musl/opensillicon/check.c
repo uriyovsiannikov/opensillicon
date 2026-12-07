@@ -5,6 +5,7 @@
 #include "abi/exec.h"
 #define _GNU_SOURCE
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -1952,6 +1953,56 @@ static int sysctl_check(void)
  CHECK(length==sizeof page.value && page.guard==0xaabbccdd);
  return 0;
 }
+static pthread_mutex_t thread_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t thread_cond = PTHREAD_COND_INITIALIZER;
+static _Thread_local int thread_local_value = 17;
+static unsigned thread_arrived, thread_gate, thread_counter;
+static void *thread_worker(void *argument)
+{
+ uintptr_t id = (uintptr_t)argument;
+ if (thread_local_value != 17 || syscall(SYS_gettid) == getpid())
+  return (void *)999;
+ thread_local_value = (int)id;
+ pthread_mutex_lock(&thread_mutex);
+ thread_arrived++;
+ pthread_cond_broadcast(&thread_cond);
+ while (!thread_gate) pthread_cond_wait(&thread_cond, &thread_mutex);
+ pthread_mutex_unlock(&thread_mutex);
+ for (unsigned i=0; i<1000; i++) {
+  pthread_mutex_lock(&thread_mutex);
+  thread_counter++;
+  pthread_mutex_unlock(&thread_mutex);
+ }
+ return (void *)(uintptr_t)thread_local_value;
+}
+static int pthread_check(void)
+{
+ pthread_t workers[4];
+ CHECK(__os_raw(SYSCALL_THREAD_CREATE,4,0,0,0,0,0)==-EFAULT);
+ for (uintptr_t i=0; i<4; i++)
+  CHECK(pthread_create(&workers[i],NULL,thread_worker,(void *)(i+1))==0);
+ CHECK(pthread_mutex_lock(&thread_mutex)==0);
+ while (thread_arrived!=4) CHECK(pthread_cond_wait(&thread_cond,&thread_mutex)==0);
+ thread_gate=1;
+ CHECK(pthread_cond_broadcast(&thread_cond)==0);
+ CHECK(pthread_mutex_unlock(&thread_mutex)==0);
+ for (uintptr_t i=0; i<4; i++) {
+  void *result;
+  CHECK(pthread_join(workers[i],&result)==0);
+  CHECK((uintptr_t)result==i+1);
+ }
+ CHECK(thread_counter==4000 && thread_local_value==17);
+ for (uintptr_t i=0; i<32; i++) {
+  pthread_t worker;
+  void *result;
+  CHECK(pthread_create(&worker,NULL,thread_worker,(void *)5)==0);
+  CHECK(pthread_join(worker,&result)==0 && result==(void *)5);
+ }
+ CHECK(thread_counter==36000);
+ puts("PTHREAD_NATIVE_OK");
+ return 0;
+}
+
 int main(int argc, char **argv)
 {
  if(argc==3 && !strcmp(argv[1],"--shm-exec-check")) {
@@ -2012,6 +2063,8 @@ int main(int argc, char **argv)
  if(unmapself_result) return unmapself_result;
  int clear_tid_result=clear_tid_check();
  if(clear_tid_result) return clear_tid_result;
+ int pthread_result=pthread_check();
+ if(pthread_result) return pthread_result;
  int umtx_result=umtx_check();
  if(umtx_result) return umtx_result;
  int sleep_result=nanosleep_check();

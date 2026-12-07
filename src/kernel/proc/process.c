@@ -3,6 +3,7 @@
 
 #include "abi/syscall.h"
 #include "abi/time.h"
+#include "abi/thread.h"
 #include "arch/x86_64/fpu.h"
 #include "arch/x86_64/gdt.h"
 #include "arch/x86_64/user.h"
@@ -858,6 +859,23 @@ schedule_from(struct process *after)
 
 	if (current_process != NULL)
 		arch_fpu_save(current_process->fpu_state);
+ /* An exited thread's kernel stack can be freed only after switching off
+  * it. Retain the scheduling cursor and the group leader for waitpid. */
+ for (;;) {
+  struct process *dead = process_head;
+  if (dead == NULL) break;
+  do {
+   if (dead != current_process && dead != after &&
+       dead->state == PROCESS_ZOMBIE && !dead->group->exited &&
+       dead->id != dead->group->pid) break;
+   dead = dead->next;
+  } while (dead != process_head);
+  if (dead == current_process || dead == after ||
+      dead->state != PROCESS_ZOMBIE || dead->group->exited ||
+      dead->id == dead->group->pid) break;
+  remove_process(dead);
+  release_process(dead);
+ }
 	for (;;) {
 		(void)drain_remote_channel_wakes();
 		bool ap_running = collect_ap_processes();
@@ -2082,6 +2100,89 @@ process_fork(struct interrupt_frame *frame, uint64_t *error)
 	return frame;
 }
 
+/* Publish only after stack/TLS/entry validation and the parent TID store.
+ * BSP serialization owns both process-table insertion and group references. */
+struct interrupt_frame *
+process_thread_create(struct interrupt_frame *frame, uint64_t *error)
+{
+ struct os_thread_create request;
+ struct process *parent = current_process;
+ struct process *child;
+ struct address_space *space;
+ *error = 0;
+ if (parent == NULL || !process_table_owned_here()) {
+  *error = EBUSY;
+  return frame;
+ }
+ space = parent->group->address_space;
+ if (!vmm_copy_from_user(space, &request, frame->rdi, sizeof(request))) {
+  *error = EFAULT;
+  return frame;
+ }
+ if ((request.stack & 15U) || (request.parent_tid & 3U) ||
+     (request.clear_tid & 3U)) {
+  *error = EINVAL;
+  return frame;
+ }
+ if (request.stack < PROCESS_USER_BASE + 16 ||
+     !vmm_validate_user_write(space, request.stack - 16, 16) ||
+     !vmm_validate_user_exec(space, request.entry, 1) ||
+     !vmm_validate_user_exec(space, request.function, 1) ||
+     !vmm_validate_user_read(space, request.tls, sizeof(uint64_t)) ||
+     !vmm_validate_user_write(space, request.parent_tid, sizeof(uint32_t)) ||
+     !vmm_validate_user_write(space, request.clear_tid, sizeof(uint32_t))) {
+  *error = EFAULT;
+  return frame;
+ }
+ if (next_process_id > INT32_MAX || parent->group->references == UINT32_MAX) {
+  *error = EAGAIN;
+  return frame;
+ }
+ child = kheap_alloc(sizeof(*child));
+ if (child == NULL) {
+  *error = ENOMEM;
+  return frame;
+ }
+ for (size_t i = 0; i < sizeof(*child); i++)
+  ((uint8_t *)child)[i] = 0;
+ child->kernel_stack = kheap_alloc(PROCESS_KERNEL_STACK_SIZE);
+ if (child->kernel_stack == NULL) {
+  (void)kheap_free(child);
+  *error = ENOMEM;
+  return frame;
+ }
+ child->id = next_process_id++;
+ child->group = parent->group;
+ child->state = PROCESS_READY;
+ child->tls = parent->tls;
+ child->initial_user_stack = request.stack;
+ child->user_fs_base = request.tls;
+ child->clear_tid_address = request.clear_tid;
+ uint64_t flags = spinlock_lock_irqsave(&signal_lock);
+ os_signal_fork_state(&parent->signals, &child->signals);
+ spinlock_unlock_irqrestore(&signal_lock, flags);
+ arch_fpu_save(parent->fpu_state);
+ for (size_t i = 0; i < ARCH_FPU_STATE_SIZE; i++)
+  child->fpu_state[i] = parent->fpu_state[i];
+ child->saved_frame = (struct interrupt_frame *)(process_kernel_stack_top(child)
+     - sizeof(struct interrupt_frame));
+ initialize_user_frame(child->saved_frame, request.entry, request.stack);
+ child->saved_frame->rdi = request.argument;
+ child->saved_frame->rsi = request.function;
+ if (!vmm_write_user_u32(space, request.parent_tid, (uint32_t)child->id)) {
+  (void)kheap_free(child->kernel_stack);
+  (void)kheap_free(child);
+  *error = EFAULT;
+  return frame;
+ }
+ __atomic_fetch_add(&child->group->references, 1, __ATOMIC_RELAXED);
+ insert_process(child);
+ frame->rax = child->id;
+ frame->rflags &= ~1ULL;
+ (void)dispatch_ap_processes();
+ return frame;
+}
+
 static struct interrupt_frame *
 replace_process_image(struct interrupt_frame *frame, const void *image,
 	size_t image_size, uint64_t invalid_elf_error, uint64_t *error,
@@ -2493,6 +2594,8 @@ process_umtx_wait(struct interrupt_frame *frame)
 	uint64_t error = 0;
 	if (!process_table_owned_here() || process == NULL)
 		error = EBUSY;
+	else if (frame->rdi >= SHM_ARENA_START && frame->rdi < SHM_ARENA_END)
+		error = EOPNOTSUPP;
 	else if ((frame->rdi & 3U) != 0 || frame->rsi > UINT32_MAX)
 		error = EINVAL;
 	else if (!vmm_read_user_u32(process->group->address_space, frame->rdi,
@@ -2549,6 +2652,8 @@ process_umtx_wake(uint64_t address, uint64_t maximum)
 	int count = 0;
 	if (!process_table_owned_here() || current_process == NULL)
 		return -EBUSY;
+	if (address >= SHM_ARENA_START && address < SHM_ARENA_END)
+		return -EOPNOTSUPP;
 	if ((address & 3U) != 0 || maximum > INT32_MAX)
 		return -EINVAL;
 	if (address < PROCESS_USER_BASE || address > PROCESS_USER_END - sizeof(uint32_t))

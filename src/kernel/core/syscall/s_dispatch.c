@@ -79,6 +79,7 @@ static const struct syscall_route syscall_routes[] = {
 	[SYSCALL_GETSOCKOPT] = { .bsp = syscall_net_bsp },
 	[SYSCALL_SETSOCKOPT] = { .bsp = syscall_net_bsp },
 	[SYSCALL_ICMP_ECHO] = { .bsp = syscall_net_bsp },
+	[SYSCALL_THREAD_CREATE] = { .bsp = syscall_proc_bsp },
 	[SYSCALL_SET_TID_ADDRESS] = { .bsp = syscall_proc_bsp },
 	[SYSCALL_UMTX_WAIT] = { .bsp = syscall_proc_bsp },
 	[SYSCALL_UMTX_WAKE] = { .bsp = syscall_proc_bsp },

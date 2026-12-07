@@ -725,3 +725,27 @@ guest run fails at mandatory `[pango] fontconfig` worker creation: musl
 reproduced blocker, not a runtime pass; threading must work before proceeding.
 The strict upstream build uses system treatment for target musl headers only,
 without suppressing warnings in Pango sources.
+
+### Native thread creation (ABI v29)
+
+Added THREAD_CREATE (slot 131), with a fixed request containing validated
+entry/function, aligned stack, TLS, parent TID and clear-on-exit word. New
+contexts share the process group and address space but own their kernel stack,
+signal state and FPU context. The parent TID is stored before publication.
+Dead nonleader contexts are reclaimed after leaving their kernel stack; group
+leaders remain waitable. musl's __clone now accepts its complete pthread flag
+set and enters through a native assembly trampoline. Other clone modes fail.
+
+musl WAIT/WAKE futex vocabulary maps to native UMTX waits. REQUEUE wakes the
+requested waiters to recheck their locks, rather than moving wait queues.
+The shared-memory arena is explicitly rejected (EOPNOTSUPP); cross-process
+synchronization is not implemented. Cancellation/internal signals 33/34,
+robust process-shared synchronization and targeted thread signals still need
+implementation and dedicated verification; this is not full POSIX threading.
+
+`make musl-check` passed under KVM with two CPUs after this change. Its new
+PTHREAD_NATIVE_OK test runs four simultaneous workers, verifies distinct TIDs
+and TLS isolation, broadcasts conditions, checks 4,000 protected increments,
+joins all workers, then creates/joins 32 more workers (36,000 total increments).
+The complete existing MUSL_PASS regression suite also passed. Pango is being
+rechecked against this runtime; its earlier failure above records the baseline.

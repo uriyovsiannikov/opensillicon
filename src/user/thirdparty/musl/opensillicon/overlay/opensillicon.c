@@ -1,4 +1,4 @@
-/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v28.
+/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v29.
  * Never forward unknown numbers: the two number spaces overlap. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -315,6 +315,21 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
  case SYS_arch_prctl:
   if(a!=0x1002) return -EINVAL;
   return call(SYSCALL_SET_FS_BASE,b,0,0,0,0,0);
+ /* Both spellings occur in musl's internal locks. The native kernel
+  * rejects its shared-memory arena: cross-process futexes remain unsupported.
+  * REQUEUE may wake the requested waiters instead; musl rechecks its locks. */
+ case SYS_futex: {
+  unsigned op=(unsigned)b & ~128U;
+  if ((unsigned)b & ~(128U|127U)) return -ENOSYS;
+  if (op==0) return call(SYSCALL_UMTX_WAIT,a,(unsigned)c,d,0,0,0);
+  if (op==1) return call(SYSCALL_UMTX_WAKE,a,c,0,0,0,0);
+  if (op==3) {
+   if (c<0 || c>INT32_MAX || d<0 || d>INT32_MAX) return -EINVAL;
+   long total=c>INT32_MAX-d ? INT32_MAX : c+d;
+   return call(SYSCALL_UMTX_WAKE,a,total,0,0,0,0);
+  }
+  return -ENOSYS;
+ }
  case SYS_set_tid_address:
   return call(SYSCALL_SET_TID_ADDRESS,a,0,0,0,0,0);
  case SYS_clock_gettime: s=SYSCALL_CLOCK_GETTIME; break;
