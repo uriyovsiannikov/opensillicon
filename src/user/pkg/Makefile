@@ -389,6 +389,54 @@ harfbuzz-system-check: harfbuzz-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library harfbuzz
 
+# Unicode bidirectional layout required by Pango.
+FRIBIDI_ARCHIVE := $(BUILD_DIR)/fribidi/stage/usr/lib/libfribidi.a
+.PHONY: fribidi
+fribidi: $(FRIBIDI_ARCHIVE)
+
+$(FRIBIDI_ARCHIVE): src/tools/builders/build_fribidi.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) src/tools/builders/meson_cross.py src/mk/common.mk
+	sh src/tools/builders/build_fribidi.sh
+
+FRIBIDI_SMOKE := $(BUILD_DIR)/fribidi/fribidi-smoke.elf
+FRIBIDI_SMOKE_STAGE := $(BUILD_DIR)/fribidi/smoke-stage
+FRIBIDI_SMOKE_PKG := src/tools/pkg/repo/_pkges/fribidi-smoke-1.0.16.spkg
+$(BUILD_DIR)/fribidi/fribidi-smoke.o: src/user/tests/fribidi-smoke.c \
+		$(FRIBIDI_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/fribidi/stage/usr/include/fribidi -c $< -o $@
+
+$(FRIBIDI_SMOKE): $(BUILD_DIR)/fribidi/fribidi-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(FRIBIDI_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/fribidi/fribidi-smoke.o -Wl,--start-group \
+		$(FRIBIDI_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: fribidi-smoke fribidi-smoke-package
+fribidi-smoke: $(FRIBIDI_SMOKE)
+fribidi-smoke-package: $(FRIBIDI_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(FRIBIDI_SMOKE_STAGE)
+	mkdir -p $(FRIBIDI_SMOKE_STAGE)/usr/bin
+	cp $(FRIBIDI_SMOKE) $(FRIBIDI_SMOKE_STAGE)/usr/bin/fribidi-smoke
+	mkdir -p $(FRIBIDI_SMOKE_STAGE)/usr/share/licenses/fribidi-smoke
+	cp src/build/fribidi/source/COPYING $(FRIBIDI_SMOKE_STAGE)/usr/share/licenses/fribidi-smoke/
+	$(BUILD_DIR)/pkg/pkg-build fribidi-smoke 1.0.16 $(FRIBIDI_SMOKE_STAGE) \
+		$(FRIBIDI_SMOKE_PKG) 'FRIBIDI static guest smoke test'
+
+.PHONY: fribidi-system-check
+fribidi-system-check: fribidi-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/fribidi-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/fribidi-test-tls/server.key \
+		-out $(BUILD_DIR)/fribidi-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/fribidi-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library fribidi
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)

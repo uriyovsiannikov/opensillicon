@@ -700,3 +700,15 @@ cross-compilation alone is not sufficient.
   Pango 1.54.0 is downloaded and verified with GNOME's checksum
   8a9eed75021ee734d7fc0fdf3a65c3bba51dfefe4ae51a9b414a60c70b2d1ed8;
   it also requires FriBidi before its static build can proceed.
+- Added static FriBidi 1.0.16 and command-line utilities for Pango's bidi
+  dependency. Archive:
+  https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz
+  SHA-256 1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c.
+  The recipe selects C99 after upstream's historical -ansi argument because
+  GCC 15's resource stdint.h contains C++-style comments. Source and algorithm
+  are unchanged and project warnings remain enabled. `make
+  fribidi-system-check` passes (23.7s), checking Hebrew RTL visual order,
+  logical/visual index maps and odd embedding levels in OpenSillicon.
+  Pango's Fontconfig backend calls g_thread_new during initialization;
+  real pthread creation is therefore a concrete runtime gate for the next
+  text-layout check, not an optional feature to disable.
