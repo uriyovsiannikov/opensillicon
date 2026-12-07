@@ -682,3 +682,21 @@ cross-compilation alone is not sufficient.
   this offscreen test; graphical window/surface checks remain required.
   The GLib guest smoke also passes again after moving its cross configuration
   to the shared generator, retaining GLIB_STATIC_OK.
+- Added static HarfBuzz 10.2.0 with GLib/GObject Unicode support and FreeType
+  interop. Pinned upstream archive:
+  https://github.com/harfbuzz/harfbuzz/releases/download/10.2.0/harfbuzz-10.2.0.tar.xz
+  SHA-256 620e3468faec2ea8685d32c46a58469b850ef63040b3565cde05959825b48227.
+  Upstream's `with_libstdcxx=false` mode is used; no C++ runtime is linked.
+  Its compiler C++ SDK headers are explicitly selected for this port only,
+  while C headers and runtime remain target musl. Meson requires explicit
+  compiler-option refresh on reconfigure, since replacing a cross file alone
+  retains old compiler flags. Tests/docs/introspection/utilities are disabled;
+  core shaping, subset, GObject and FreeType library code builds statically.
+  `make harfbuzz-system-check` passes (25.5s): a C-linked target package loads
+  Liberation Sans, normalizes Latin A + combining acute and shapes Cyrillic
+  Zhe, verifying glyph IDs, UTF-8 clusters and positive advances. Test ELF
+  debug sections are stripped to fit package limits (28.4 MiB to 1.3 MiB),
+  without changing code or checks. Same-group concurrency remains untested.
+  Pango 1.54.0 is downloaded and verified with GNOME's checksum
+  8a9eed75021ee734d7fc0fdf3a65c3bba51dfefe4ae51a9b414a60c70b2d1ed8;
+  it also requires FriBidi before its static build can proceed.

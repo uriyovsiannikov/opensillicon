@@ -338,6 +338,57 @@ cairo-system-check: cairo-smoke-package \
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library cairo
 
+# Unicode shaping for Pango/GTK3.
+HARFBUZZ_ARCHIVE := $(BUILD_DIR)/harfbuzz/stage/usr/lib/libharfbuzz.a
+.PHONY: harfbuzz
+harfbuzz: $(HARFBUZZ_ARCHIVE)
+
+$(HARFBUZZ_ARCHIVE): src/tools/builders/build_harfbuzz.sh src/tools/builders/build_helpers.sh \
+		$(LIBC_ARCHIVE) $(GLIB_READY) $(X11_PREFIX)/lib/libfreetype.a src/tools/builders/meson_cross.py src/mk/common.mk
+	sh src/tools/builders/build_harfbuzz.sh
+
+HARFBUZZ_SMOKE := $(BUILD_DIR)/harfbuzz/harfbuzz-smoke.elf
+HARFBUZZ_SMOKE_STAGE := $(BUILD_DIR)/harfbuzz/smoke-stage
+HARFBUZZ_SMOKE_PKG := src/tools/pkg/repo/_pkges/harfbuzz-smoke-10.2.0.spkg
+$(BUILD_DIR)/harfbuzz/harfbuzz-smoke.o: src/user/tests/harfbuzz-smoke.c \
+		$(HARFBUZZ_ARCHIVE) src/mk/common.mk
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) -Isrc/build/harfbuzz/stage/usr/include/harfbuzz -c $< -o $@
+
+$(HARFBUZZ_SMOKE): $(BUILD_DIR)/harfbuzz/harfbuzz-smoke.o $(LIBC_BUILD_DIR)/crt1.o \
+		$(LIBC_ARCHIVE) $(HARFBUZZ_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
+		$(BUILD_DIR)/harfbuzz/harfbuzz-smoke.o -Wl,--start-group \
+		$(HARFBUZZ_ARCHIVE) $(X11_PREFIX)/lib/libfreetype.a $(GLIB_LIBS) $(LIBFFI_ARCHIVE) $(PCRE2_ARCHIVE) $(LIBZ_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+
+.PHONY: harfbuzz-smoke harfbuzz-smoke-package
+harfbuzz-smoke: $(HARFBUZZ_SMOKE)
+harfbuzz-smoke-package: $(HARFBUZZ_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(HARFBUZZ_SMOKE_STAGE)
+	mkdir -p $(HARFBUZZ_SMOKE_STAGE)/usr/bin
+	cp $(HARFBUZZ_SMOKE) $(HARFBUZZ_SMOKE_STAGE)/usr/bin/harfbuzz-smoke
+	mkdir -p $(HARFBUZZ_SMOKE_STAGE)/usr/share/harfbuzz-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		$(HARFBUZZ_SMOKE_STAGE)/usr/share/harfbuzz-smoke/
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt $(HARFBUZZ_SMOKE_STAGE)/usr/share/harfbuzz-smoke/
+	cp src/build/harfbuzz/source/COPYING $(HARFBUZZ_SMOKE_STAGE)/usr/share/harfbuzz-smoke/HarfBuzz-COPYING
+	$(BUILD_DIR)/pkg/pkg-build harfbuzz-smoke 10.2.0 $(HARFBUZZ_SMOKE_STAGE) \
+		$(HARFBUZZ_SMOKE_PKG) 'HARFBUZZ static guest smoke test'
+
+.PHONY: harfbuzz-system-check
+harfbuzz-system-check: harfbuzz-smoke-package \
+		$(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/harfbuzz-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/harfbuzz-test-tls/server.key \
+		-out $(BUILD_DIR)/harfbuzz-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/harfbuzz-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library harfbuzz
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)
