@@ -656,6 +656,67 @@ gtk3-system-check: gtk3-smoke-package $(BUILD_DIR)/pkg/pkg-server
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
 		python3 src/user/tests/static-library-system-check.py --library gtk3
 
+LIBXFCE4UTIL_ARCHIVE := $(BUILD_DIR)/libxfce4util/lib/libxfce4util.a
+XFCONF_ARCHIVE := $(BUILD_DIR)/xfconf/lib/libxfconf-0.a
+LIBXFCE4UI_ARCHIVE := $(BUILD_DIR)/libxfce4ui/lib/libxfce4ui-2.a
+.PHONY: libxfce4util xfconf libxfce4ui
+libxfce4util: $(LIBXFCE4UTIL_ARCHIVE)
+xfconf: $(XFCONF_ARCHIVE)
+libxfce4ui: $(LIBXFCE4UI_ARCHIVE)
+$(LIBXFCE4UTIL_ARCHIVE): src/tools/builders/build_libxfce4util.sh src/tools/builders/meson_cross.py $(GLIB_READY)
+	sh src/tools/builders/build_libxfce4util.sh
+$(XFCONF_ARCHIVE): src/tools/builders/build_xfconf.sh $(LIBXFCE4UTIL_ARCHIVE) src/tools/builders/meson_cross.py
+	sh src/tools/builders/build_xfconf.sh
+$(LIBXFCE4UI_ARCHIVE): src/tools/builders/build_libxfce4ui.sh $(XFCONF_ARCHIVE) $(GTK3_READY) src/tools/builders/meson_cross.py
+	sh src/tools/builders/build_libxfce4ui.sh
+
+XFCE_UI_SMOKE := $(BUILD_DIR)/xfce-ui/xfce-ui-smoke.elf
+XFCE_UI_SMOKE_STAGE := $(BUILD_DIR)/xfce-ui/smoke-stage
+.PHONY: xfce-ui-smoke-package
+$(BUILD_DIR)/xfce-ui/xfce-ui-smoke.o: src/user/tests/xfce-ui-smoke.c $(LIBXFCE4UI_ARCHIVE)
+	mkdir -p $(@D)
+	$(CC) $(LIBC_CFLAGS) $$(PKG_CONFIG_LIBDIR=$(abspath $(BUILD_DIR)/libxfce4ui/pkgconfig) pkg-config --cflags libxfce4ui-2 libxfconf-0) -c $< -o $@
+$(XFCE_UI_SMOKE): $(BUILD_DIR)/xfce-ui/xfce-ui-smoke.o $(LIBC_ARCHIVE) src/user/c_linker.ld
+	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--strip-debug -Wl,-z,noexecstack \
+		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o $< \
+		-L$(LIBC_BUILD_DIR) -Wl,--start-group \
+		$$(PKG_CONFIG_LIBDIR=$(abspath $(BUILD_DIR)/libxfce4ui/pkgconfig) pkg-config --libs --static libxfce4ui-2 libxfconf-0) \
+		$(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+xfce-ui-smoke-package: $(XFCE_UI_SMOKE) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(XFCE_UI_SMOKE_STAGE)
+	mkdir -p $(XFCE_UI_SMOKE_STAGE)/usr/bin $(XFCE_UI_SMOKE_STAGE)/usr/share/xfce-ui-smoke
+	cp $(XFCE_UI_SMOKE) $(XFCE_UI_SMOKE_STAGE)/usr/bin/xfce-ui-smoke
+	cp src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/LiberationSans-Regular.ttf \
+		src/tools/pkg/repo/_src/twm/fonts/truetype/liberation/OFL.txt $(XFCE_UI_SMOKE_STAGE)/usr/share/xfce-ui-smoke/
+	cp src/build/libxfce4ui/source/COPYING $(XFCE_UI_SMOKE_STAGE)/usr/share/xfce-ui-smoke/Xfce-COPYING
+	mkdir -p $(XFCE_UI_SMOKE_STAGE)/usr/lib/xfce4/xfconf $(XFCE_UI_SMOKE_STAGE)/usr/share/dbus-1/services
+	cp src/build/xfconf/stage/usr/lib/xfce4/xfconf/xfconfd $(XFCE_UI_SMOKE_STAGE)/usr/lib/xfce4/xfconf/
+	strip --strip-debug $(XFCE_UI_SMOKE_STAGE)/usr/lib/xfce4/xfconf/xfconfd
+	cp src/build/xfconf/stage/usr/share/dbus-1/services/org.xfce.Xfconf.service $(XFCE_UI_SMOKE_STAGE)/usr/share/dbus-1/services/
+	$(BUILD_DIR)/pkg/pkg-build xfce-ui-smoke 4.20.0 $(XFCE_UI_SMOKE_STAGE) \
+		src/tools/pkg/repo/_pkges/xfce-ui-smoke-4.20.0.spkg 'XFCE_UI static window guest check'
+
+.PHONY: xfce-ui-system-check
+xfce-ui-system-check: xfce-ui-smoke-package $(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/xfce-ui-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/xfce-ui-test-tls/server.key -out $(BUILD_DIR)/xfce-ui-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/xfce-ui-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library xfce-ui
+
+WNCK_READY := $(BUILD_DIR)/libwnck/.ready
+XINERAMA_ARCHIVE := $(BUILD_DIR)/xinerama/lib/libXinerama.a
+.PHONY: libwnck xinerama
+libwnck: $(WNCK_READY)
+xinerama: $(XINERAMA_ARCHIVE)
+$(WNCK_READY): src/tools/builders/build_libwnck.sh src/tools/builders/meson_cross.py $(GTK3_READY)
+	sh src/tools/builders/build_libwnck.sh
+$(XINERAMA_ARCHIVE): src/tools/builders/build_xinerama.sh src/tools/builders/meson_cross.py $(XRENDER_ARCHIVE)
+	sh src/tools/builders/build_xinerama.sh
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)

@@ -873,3 +873,33 @@ to native fsync, a stronger operation, with actual errors preserved. The
 full MUSL_PASS suite passed again, including successful fsync/fdatasync on
 the test file and EBADF on an invalid descriptor. Static xfconfd/query links
 now depend explicitly on libc.a so subsequent adapter fixes reach those tools.
+
+### XFCE 4.20 utility, settings daemon and UI
+
+libxfce4util, xfconf and libxfce4ui 4.20.0 now build as native static libraries
+and executables. Source SHA256s are respectively:
+`21493f9c9995a282823db93839f6b9f06ae31edb094191ba9acf04d932a2b592`,
+`8bc43c60f1716b13cf35fc899e2a36ea9c6cdc3478a8f051220eef0f53567efd`,
+`75e8996984f20375aadecd5c16f5147c211ed0bd26d7861ab0257561eb76eaee`.
+The xfconf XML backend is retained; the optional loadable GSettings backend
+is disabled. libxfce4ui uses X11 and libSM, with optional Wayland, startup
+notification, Glade designer, GUdev and libgtop support disabled.
+
+The native guest XFCE UI check passed XFCONF_PERSISTENCE_OK and
+XFCE-UI_STATIC_OK. It writes and rereads libxfce4util RC values, starts the
+real xfconfd on the session bus, sets a channel property and confirms it
+through a direct GDBus call. Because xfconfd batches writes, the test observes
+the actual XML file commit before terminating the daemon. It then drops the
+client/channel cache, starts a new daemon, and reads back the persisted value.
+This is a daemon-restart check, not a reboot/power-loss check.
+
+The same executable draws a real XfceTitledDialog with a subtitle, Cyrillic
+label, image and button under TinyX; draw/allocation and signal checks pass.
+The inspected screenshot is `src/build/xfce-ui-system-check/window.png`.
+WM/input/clipboard coverage and the complete session remain pending.
+
+libwnck 43.0 and libXinerama 1.1.5 also build statically (build checks only).
+The libwnck Meson recipe respects default_library=static and omits the shared
+symbol-version script from static consumers. Startup notification is disabled.
+SHA256s: `905bcdb85847d6b8f8861e56b30cd6dc61eae67ecef4cd994a9f925a26a2c1fe`
+and `5094d1f0fcc1828cb1696d0d39d9e866ae32520c54d01f618f1a3c1e30c2085c`.
