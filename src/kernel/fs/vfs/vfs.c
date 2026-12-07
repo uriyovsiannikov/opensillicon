@@ -743,6 +743,60 @@ vfs_remove_path_as(const char *path, bool directory, uint32_t uid,
 	return error;
 }
 
+/* Namespace mutations and regular-file syscalls are BSP-owned. The backend
+ * commits directory records together; open descriptions retain their inodes. */
+int
+vfs_rename_file_as(const char *old_path, const char *new_path,
+ uint32_t uid, uint32_t gid)
+{
+ char old_full[VFS_PATH_MAX], new_full[VFS_PATH_MAX];
+ char old_parent[VFS_PATH_MAX], new_parent[VFS_PATH_MAX];
+ struct vnode *source=NULL, *target=NULL, *parent=NULL;
+ int error;
+ if(!initialized || !old_path || !new_path) return -EINVAL;
+ if(vfs_path_has_dot_basename(old_path) || vfs_path_has_dot_basename(new_path))
+  return -EINVAL;
+ error=canonicalize_path(old_path,old_full,uid,gid);
+ if(error) return error;
+ error=canonicalize_path(new_path,new_full,uid,gid);
+ if(error) return error;
+ for(struct vfs_mount *m=mounts;m;m=m->next)
+  if(!strcmp(m->path,old_full) || !strcmp(m->path,new_full)) return -EBUSY;
+ error=vfs_lookup_as(old_full,uid,gid,&source);
+ if(error) return error;
+ if(source->type!=VNODE_REGULAR) { error=-EOPNOTSUPP; goto out; }
+ if(new_full[strlen(new_full)-1]=='/') { error=-ENOTDIR; goto out; }
+ if(find_mount(old_full)!=find_mount(new_full)) { error=-EXDEV; goto out; }
+ char *old_name=strrchr(old_full,'/')+1;
+ char *new_name=strrchr(new_full,'/')+1;
+ size_t old_prefix=(size_t)(old_name-old_full)-1;
+ size_t new_prefix=(size_t)(new_name-new_full)-1;
+ if(old_prefix==0) { old_parent[0]='/'; old_parent[1]=0; }
+ else { memcpy(old_parent,old_full,old_prefix); old_parent[old_prefix]=0; }
+ if(new_prefix==0) { new_parent[0]='/'; new_parent[1]=0; }
+ else { memcpy(new_parent,new_full,new_prefix); new_parent[new_prefix]=0; }
+ if(strcmp(old_parent,new_parent)) { error=-EOPNOTSUPP; goto out; }
+ error=vfs_lookup_as(old_parent,uid,gid,&parent);
+ if(error) goto out;
+ if(!vfs_access(parent,uid,gid,VFS_ACCESS_WRITE|VFS_ACCESS_EXEC)) {
+  error=-EACCES; goto out;
+ }
+ error=vfs_lookup_as(new_full,uid,gid,&target);
+ if(error!=-ENOENT && error) goto out;
+ error=0;
+ if(target && target->type!=VNODE_REGULAR) { error=-EISDIR; goto out; }
+ if((parent->mode&01000U) && uid && uid!=parent->uid &&
+     (uid!=source->uid || (target && uid!=target->uid))) {
+  error=-EPERM; goto out;
+ }
+ if(!parent->operations->rename_file) { error=-EROFS; goto out; }
+ error=parent->operations->rename_file(parent,old_name,strlen(old_name),
+     new_name,strlen(new_name));
+out:
+ vnode_put(target); vnode_put(source); vnode_put(parent);
+ return error;
+}
+
 bool
 vfs_access(const struct vnode *node, uint32_t uid, uint32_t gid,
 	unsigned int requested)

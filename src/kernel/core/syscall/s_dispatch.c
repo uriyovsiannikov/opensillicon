@@ -33,6 +33,7 @@ static const struct syscall_route syscall_routes[] = {
 	[SYSCALL_SYNC] = { .bsp = syscall_file_bsp },
 	[SYSCALL_CHMOD] = { .bsp = syscall_file_bsp },
 	[SYSCALL_MKDIR] = { .bsp = syscall_file_bsp },
+	[SYSCALL_RENAME] = { .bsp = syscall_file_bsp },
 	[SYSCALL_UNLINK] = { .bsp = syscall_file_bsp },
 	[SYSCALL_ACCESS] = { .bsp = syscall_file_bsp },
 	[SYSCALL_FCHMOD] = { .bsp = syscall_file_bsp },

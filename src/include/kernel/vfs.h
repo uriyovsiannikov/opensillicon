@@ -46,6 +46,9 @@ struct vnode_operations {
 	    struct vnode **result);
 	int (*remove)(struct vnode *directory, const char *name,
 	    size_t name_length, bool directory_entry);
+	/* Atomic namespace replacement of regular files in this directory. */
+	int (*rename_file)(struct vnode *directory, const char *old_name,
+	    size_t old_length, const char *new_name, size_t new_length);
 	int (*read)(struct vnode *node, uint64_t offset, void *buffer,
 	    size_t length, size_t *read_length);
 	int (*write)(struct vnode *node, uint64_t offset, const void *buffer,
@@ -97,6 +100,8 @@ int vfs_create_path_as(const char *path, enum vnode_type type, uint32_t mode,
 int vfs_remove_path_as(const char *path, bool directory, uint32_t uid,
 	uint32_t gid);
 /* Check before canonicalization, which erases the final '.' or '..'. */
+int vfs_rename_file_as(const char *old_path, const char *new_path,
+ uint32_t uid, uint32_t gid);
 bool vfs_path_has_dot_basename(const char *path);
 int vfs_open(const char *path, uint32_t flags, uint32_t mode,
 	struct fd_object **result);

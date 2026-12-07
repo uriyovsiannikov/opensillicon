@@ -2003,6 +2003,47 @@ static int pthread_check(void)
  return 0;
 }
 
+static int rename_check(void)
+{
+ const char *from="/tmp/rename-old-long.tmp", *to="/tmp/rename-target";
+ int source=open(from,O_CREAT|O_TRUNC|O_RDWR,0640);
+ int target=open(to,O_CREAT|O_TRUNC|O_RDWR,0600);
+ CHECK(source>=0 && target>=0);
+ CHECK(write(source,"new",3)==3 && write(target,"old",3)==3);
+ struct stat before,after;
+ CHECK(fstat(source,&before)==0);
+ CHECK(rename(from,to)==0 && stat(to,&after)==0 && after.st_ino==before.st_ino);
+ char bytes[4]={0};
+ CHECK(lseek(target,0,SEEK_SET)==0 && read(target,bytes,3)==3 && !strcmp(bytes,"old"));
+ CHECK(lseek(source,0,SEEK_SET)==0 && read(source,bytes,3)==3 && !strcmp(bytes,"new"));
+ CHECK(access(from,F_OK)==-1 && errno==ENOENT);
+ CHECK(rename(to,to)==0 && rename(from,to)==-1 && errno==ENOENT);
+ CHECK(rename(to,"/dev/rename-target")==-1 && errno==EXDEV);
+ CHECK(rename(to,"/tmp/rename-target/")==-1 && errno==ENOTDIR);
+ CHECK(mkdir("/tmp/rename-directory",0700)==0);
+ CHECK(rename(to,"/tmp/rename-directory")==-1 && errno==EISDIR);
+ CHECK(rename("/tmp/rename-directory","/tmp/rename-other-directory")==-1 && errno==EOPNOTSUPP);
+ CHECK(rename(to,"/tmp/rename-directory/target")==-1 && errno==EOPNOTSUPP);
+ CHECK(close(target)==0 && close(source)==0);
+ CHECK(mkdir("/tmp/rename-many",0700)==0);
+ source=open("/tmp/rename-many/source-long.tmp",O_CREAT|O_RDWR,0600);
+ CHECK(source>=0 && write(source,"new",3)==3 && fstat(source,&before)==0);
+ for(unsigned i=0;i<120;i++) {
+  char path[128];
+  snprintf(path,sizeof(path),"/tmp/rename-many/padding-%03u-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",i);
+  int fd=open(path,O_CREAT|O_WRONLY,0600); CHECK(fd>=0 && close(fd)==0);
+ }
+ target=open("/tmp/rename-many/target",O_CREAT|O_RDWR,0600);
+ CHECK(target>=0 && write(target,"old",3)==3);
+ CHECK(rename("/tmp/rename-many/source-long.tmp","/tmp/rename-many/target")==0);
+ CHECK(stat("/tmp/rename-many/target",&after)==0 && after.st_ino==before.st_ino);
+ CHECK(lseek(target,0,SEEK_SET)==0 && read(target,bytes,3)==3 && !strcmp(bytes,"old"));
+ CHECK(close(target)==0 && close(source)==0);
+ CHECK(__os_raw(SYSCALL_RENAME,4,0,0,0,0,0)==-EFAULT);
+ puts("RENAME_NATIVE_OK");
+ return 0;
+}
+
 int main(int argc, char **argv)
 {
  if(argc==3 && !strcmp(argv[1],"--shm-exec-check")) {
@@ -2075,6 +2116,8 @@ int main(int argc, char **argv)
  if(sysctl_result) return sysctl_result;
  int large_io_result=large_iovec_check();
  if(large_io_result) return large_io_result;
+ int rename_result=rename_check();
+ if(rename_result) return rename_result;
  int file_result=files_check();
  if(file_result) return file_result;
  int at_result=openat_check();

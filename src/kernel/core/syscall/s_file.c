@@ -311,6 +311,24 @@ syscall_file_bsp(struct interrupt_frame *frame)
 				frame->rax = 0;
 		}
 		break;
+	case SYSCALL_RENAME: {
+  char old_path[VFS_PATH_MAX], new_path[VFS_PATH_MAX];
+  char old_full[VFS_PATH_MAX], new_full[VFS_PATH_MAX];
+  struct os_credentials credentials;
+  int result=copy_user_string(frame->rdi,old_path,sizeof(old_path));
+  if(result==0) result=copy_user_string(frame->rsi,new_path,sizeof(new_path));
+  if(result==0 && (!old_path[0] || !new_path[0])) result=-ENOENT;
+  if(result==0 && (vfs_path_has_dot_basename(old_path) ||
+      vfs_path_has_dot_basename(new_path))) result=-EINVAL;
+  if(result==0) result=process_resolve_path(old_path,old_full,sizeof(old_full));
+  if(result==0) result=process_resolve_path(new_path,new_full,sizeof(new_full));
+  if(result==0 && !process_current_credentials(&credentials)) result=-ESRCH;
+  if(result==0) result=vfs_rename_file_as(old_full,new_full,
+      credentials.effective_uid,credentials.effective_gid);
+  if(result!=0) syscall_error(frame,errno_from_kernel(result));
+  else frame->rax=0;
+  break;
+ }
 	case SYSCALL_UNLINK:
 		{
 			char path[VFS_PATH_MAX], canonical[VFS_PATH_MAX];

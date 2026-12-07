@@ -843,3 +843,27 @@ The patch is applied and reverse-checked by the GLib recipe.
 New Autotools static stages omit installed .la files; .a and .pc are the build
 interfaces. Their /usr libtool dependency paths otherwise made a downstream
 link search the host /usr/lib for PCRE2/libffi metadata.
+
+### Native configuration-file replacement (ABI v30)
+
+The first real XFCE utility/daemon check stopped at rename(): the native ABI
+had no rename operation. Slot 132 now replaces same-directory regular files
+in RamFS and SilliconFS. Parent search/write and sticky-directory ownership
+checks precede the backend commit. Source inode identity and existing open
+handles are retained, including open handles to an overwritten destination.
+SilliconFS edits directory records, with one write for a shared block and
+saved-record rollback for a two-block replacement; unrecoverable rollback
+halts rather than continuing with a damaged namespace. Namespace observers
+remain serialized by existing BSP ownership.
+
+This initial operation explicitly rejects directory/cross-directory renames
+and a new name that cannot fit the existing SilliconFS source record;
+cross-mount calls return EXDEV. No copy/unlink fallback is used. It is not a
+journal or a power-loss atomicity guarantee. RamFS and injected I/O failures
+have not yet had dedicated guest coverage.
+
+`make musl-check` passed with RENAME_NATIVE_OK and the full MUSL_PASS suite.
+The new guest checks cover new-name/replacement/self operations, inode
+identity, held old/new file descriptions, missing paths, cross-mount/trailing
+slash/type errors, and replacement across separate directory blocks after
+120 padding entries. The XFCE settings/GUI check is being retried.

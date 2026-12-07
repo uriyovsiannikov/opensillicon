@@ -21,6 +21,7 @@ static int ramfs_lookup(struct vnode *, const char *, size_t, struct vnode **);
 static int ramfs_create(struct vnode *, const char *, size_t, enum vnode_type,
 	uint32_t, uint32_t, uint32_t, struct vnode **);
 static int ramfs_remove(struct vnode *, const char *, size_t, bool);
+static int ramfs_rename_file(struct vnode *, const char *, size_t, const char *, size_t);
 static int ramfs_read(struct vnode *, uint64_t, void *, size_t, size_t *);
 static int ramfs_write(struct vnode *, uint64_t, const void *, size_t, size_t *);
 static int ramfs_truncate(struct vnode *, uint64_t);
@@ -33,6 +34,7 @@ static const struct vnode_operations ramfs_operations = {
 	.lookup = ramfs_lookup,
 	.create = ramfs_create,
 	.remove = ramfs_remove,
+	.rename_file = ramfs_rename_file,
 	.read = ramfs_read,
 	.write = ramfs_write,
 	.truncate = ramfs_truncate,
@@ -83,6 +85,30 @@ ramfs_remove(struct vnode *directory, const char *name, size_t length,
 	node->next = NULL;
 	vnode_put(&node->vnode);
 	return 0;
+}
+
+static int
+ramfs_rename_file(struct vnode *directory, const char *old_name, size_t old_length,
+ const char *new_name, size_t new_length)
+{
+ struct ramfs_node *parent=ramfs_from_vnode(directory), *source=NULL, *target=NULL;
+ if(parent->parent_held) return -ENOENT;
+ if(!old_length || !new_length || old_length>VFS_NAME_MAX || new_length>VFS_NAME_MAX)
+  return -EINVAL;
+ for(struct ramfs_node *n=parent->children;n;n=n->next) {
+  if(strlen(n->name)==old_length && !memcmp(n->name,old_name,old_length)) source=n;
+  if(strlen(n->name)==new_length && !memcmp(n->name,new_name,new_length)) target=n;
+ }
+ if(!source) return -ENOENT;
+ if(source==target) return 0;
+ if(source->vnode.type!=VNODE_REGULAR) return -EOPNOTSUPP;
+ if(target && target->vnode.type!=VNODE_REGULAR) return -EISDIR;
+ if(target) {
+  int error=ramfs_remove(directory,new_name,new_length,false);
+  if(error) return error;
+ }
+ memcpy(source->name,new_name,new_length); source->name[new_length]=0;
+ return 0;
 }
 
 static int

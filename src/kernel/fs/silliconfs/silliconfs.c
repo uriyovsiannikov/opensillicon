@@ -3,6 +3,7 @@
 
 #include "kernel/errno.h"
 #include "kernel/heap.h"
+#include "kernel/log.h"
 #include "kernel/silliconfs.h"
 
 #define SFS_DIRECT SILLICONFS_DIRECT_BLOCKS
@@ -84,10 +85,13 @@ struct sfs_name_slot {
 	uint32_t offset;
 };
 
+static uint16_t align4_u16(uint32_t);
+static void write_dir_record(uint8_t *, uint32_t, uint16_t, const char *, uint8_t, uint8_t);
 static int sfs_lookup(struct vnode *, const char *, size_t, struct vnode **);
 static int sfs_create(struct vnode *, const char *, size_t, enum vnode_type,
 	uint32_t, uint32_t, uint32_t, struct vnode **);
 static int sfs_remove(struct vnode *, const char *, size_t, bool);
+static int sfs_rename_file(struct vnode *, const char *, size_t, const char *, size_t);
 static int sfs_read(struct vnode *, uint64_t, void *, size_t, size_t *);
 static int sfs_write(struct vnode *, uint64_t, const void *, size_t, size_t *);
 static int sfs_truncate(struct vnode *, uint64_t);
@@ -121,6 +125,7 @@ static const struct vnode_operations sfs_operations = {
     .lookup = sfs_lookup,
     .create = sfs_create,
     .remove = sfs_remove,
+    .rename_file = sfs_rename_file,
     .read = sfs_read,
     .write = sfs_write,
     .truncate = sfs_truncate,
@@ -1552,6 +1557,110 @@ find_directory_entry(struct silliconfs *filesystem,
 		position += SILLICONFS_BLOCK_SIZE;
 	}
 	return -ENOENT;
+}
+
+struct sfs_record_location {
+ uint32_t physical, offset, number;
+ uint16_t length;
+ uint8_t type;
+};
+static int
+sfs_record_find(struct silliconfs *fs, const struct sfs_inode *directory,
+ const char *name, size_t name_length, struct sfs_record_location *found)
+{
+ uint8_t block[SILLICONFS_BLOCK_SIZE];
+ for(uint32_t logical=0;logical<directory->size/SILLICONFS_BLOCK_SIZE;logical++) {
+  uint32_t physical;
+  int error=read_logical_block(fs,directory,logical,block,&physical);
+  if(error || !physical) return error ? error : -EIO;
+  for(uint32_t off=0;off<SILLICONFS_BLOCK_SIZE;) {
+   const uint8_t *record=block+off;
+   uint16_t length=get_le16(record+4);
+   uint8_t n=record[6];
+   if(length<SFS_DIR_HEADER || length>SILLICONFS_BLOCK_SIZE-off || length%4 ||
+      (get_le32(record)!=0 && (!n || length<align4_u16(SFS_DIR_HEADER+n))))
+    return -EIO;
+   if(get_le32(record) && n==name_length && !memcmp(record+SFS_DIR_HEADER,name,n)) {
+    *found=(struct sfs_record_location){physical,off,get_le32(record),length,record[7]};
+    return 0;
+   }
+   off+=length;
+  }
+ }
+ return -ENOENT;
+}
+static void
+sfs_restore_rename(struct silliconfs *fs, uint32_t first, const uint8_t *first_data,
+ uint32_t second, const uint8_t *second_data)
+{
+ int a=write_block(fs,first,first_data);
+ int b=second==first ? 0 : write_block(fs,second,second_data);
+ if(a || b) {
+  klog("panic: cannot restore failed rename directory records\n");
+  kernel_halt();
+ }
+}
+static int
+sfs_rename_file(struct vnode *directory, const char *old_name, size_t old_length,
+ const char *new_name, size_t new_length)
+{
+ struct sfs_node *node=node_from_vnode(directory);
+ struct silliconfs *fs=node->filesystem;
+ struct sfs_inode inode;
+ struct sfs_record_location source, target;
+ uint8_t old_source[SILLICONFS_BLOCK_SIZE], old_target[SILLICONFS_BLOCK_SIZE];
+ uint8_t new_source[SILLICONFS_BLOCK_SIZE], new_target[SILLICONFS_BLOCK_SIZE];
+ int error;
+ if(!old_length || !new_length || new_length>VFS_NAME_MAX) return -EINVAL;
+ if(fs->inode_unlinked[node->inode_number]) return -ENOENT;
+ error=read_inode(fs,node->inode_number,&inode);
+ if(error) return error;
+ error=sfs_record_find(fs,&inode,old_name,old_length,&source);
+ if(error) return error;
+ if(source.type!=VNODE_REGULAR) return -EOPNOTSUPP;
+ error=sfs_record_find(fs,&inode,new_name,new_length,&target);
+ if(error!=-ENOENT && error) return error;
+ bool replacing=error==0;
+ if(replacing && target.number==source.number) return 0;
+ if(replacing && target.type!=VNODE_REGULAR) return -EISDIR;
+ if(!replacing && align4_u16(SFS_DIR_HEADER+new_length)>source.length)
+  return -EOPNOTSUPP;
+ error=read_block(fs,source.physical,old_source);
+ if(error) return error;
+ memcpy(new_source,old_source,sizeof(new_source));
+ if(!replacing) {
+  write_dir_record(new_source+source.offset,source.number,source.length,new_name,
+      (uint8_t)new_length,source.type);
+  error=write_block(fs,source.physical,new_source);
+  if(error) sfs_restore_rename(fs,source.physical,old_source,source.physical,old_source);
+  return error;
+ }
+ if(target.physical==source.physical) {
+  put_le32(new_source+target.offset,source.number);
+  memset(new_source+source.offset,0,source.length);
+  put_le16(new_source+source.offset+4,source.length);
+  error=write_block(fs,source.physical,new_source);
+  if(error) sfs_restore_rename(fs,source.physical,old_source,source.physical,old_source);
+ } else {
+  error=read_block(fs,target.physical,old_target);
+  if(error) return error;
+  memcpy(new_target,old_target,sizeof(new_target));
+  put_le32(new_target+target.offset,source.number);
+  memset(new_source+source.offset,0,source.length);
+  put_le16(new_source+source.offset+4,source.length);
+  error=write_block(fs,target.physical,new_target);
+  if(!error) error=write_block(fs,source.physical,new_source);
+  if(error) sfs_restore_rename(fs,source.physical,old_source,target.physical,old_target);
+ }
+ if(error) return error;
+ /* The VFS holds the overwritten vnode through commit. Existing opens retain
+  * its inode/storage until the last reference is closed. */
+ fs->inode_unlinked[target.number]=1;
+ if(fs->inode_vnodes[target.number]==NULL) {
+  fs->inode_unlinked[target.number]=0;
+  return release_inode_storage(fs,target.number);
+ }
+ return 0;
 }
 
 static int

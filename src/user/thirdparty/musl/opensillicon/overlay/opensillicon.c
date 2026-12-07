@@ -1,4 +1,4 @@
-/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v29.
+/* Translate musl's Linux syscall vocabulary to OpenSillicon ABI v30.
  * Never forward unknown numbers: the two number spaces overlap. */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -292,6 +292,13 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
   if(c>OS_GETDENTS_MAX)c=OS_GETDENTS_MAX;
   s=SYSCALL_GETDENTS; break;
  case SYS_mkdir: s=SYSCALL_MKDIR; break;
+ case SYS_rename: s=SYSCALL_RENAME; break;
+ case SYS_renameat:
+  if(a!=AT_FDCWD || c!=AT_FDCWD) return -EOPNOTSUPP;
+  return call(SYSCALL_RENAME,b,d,0,0,0,0);
+ case SYS_renameat2:
+  if(a!=AT_FDCWD || c!=AT_FDCWD || e) return -EOPNOTSUPP;
+  return call(SYSCALL_RENAME,b,d,0,0,0,0);
  case SYS_unlink: return call(SYSCALL_UNLINK,a,0,0,0,0,0);
  case SYS_rmdir: return call(SYSCALL_UNLINK,a,1,0,0,0,0);
  case SYS_mount:
