@@ -717,6 +717,37 @@ $(WNCK_READY): src/tools/builders/build_libwnck.sh src/tools/builders/meson_cros
 $(XINERAMA_ARCHIVE): src/tools/builders/build_xinerama.sh src/tools/builders/meson_cross.py $(XRENDER_ARCHIVE)
 	sh src/tools/builders/build_xinerama.sh
 
+XFWM4_BINARY := $(BUILD_DIR)/xfwm4/xfwm4
+XFWM4_SMOKE_STAGE := $(BUILD_DIR)/xfwm4/smoke-stage
+.PHONY: xfwm4 xfwm4-smoke-package xfwm4-system-check
+xfwm4: $(XFWM4_BINARY)
+$(XFWM4_BINARY): src/tools/builders/build_xfwm4.sh src/tools/builders/meson_cross.py $(WNCK_READY) $(XINERAMA_ARCHIVE) $(LIBXFCE4UI_ARCHIVE)
+	sh src/tools/builders/build_xfwm4.sh
+xfwm4-smoke-package: $(XFWM4_BINARY) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(XFWM4_SMOKE_STAGE)
+	mkdir -p $(XFWM4_SMOKE_STAGE)/usr/bin $(XFWM4_SMOKE_STAGE)/usr/share/xfwm4-smoke \
+		$(XFWM4_SMOKE_STAGE)/usr/share/themes $(XFWM4_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml
+	cp $(XFWM4_BINARY) $(XFWM4_SMOKE_STAGE)/usr/bin/xfwm4
+	strip --strip-debug $(XFWM4_SMOKE_STAGE)/usr/bin/xfwm4
+	cp -R src/build/xfwm4/stage/usr/share/xfwm4 $(XFWM4_SMOKE_STAGE)/usr/share/
+	cp -R src/build/xfwm4/stage/usr/share/themes/Default $(XFWM4_SMOKE_STAGE)/usr/share/themes/
+	cp src/build/libxfce4ui/stage/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml \
+		$(XFWM4_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/
+	printf '%s\n' '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fontconfig-cache</cachedir></fontconfig>' \
+		> $(XFWM4_SMOKE_STAGE)/usr/share/xfwm4-smoke/fonts.conf
+	cp src/build/xfwm4/source/COPYING $(XFWM4_SMOKE_STAGE)/usr/share/xfwm4-smoke/
+	$(BUILD_DIR)/pkg/pkg-build xfwm4-smoke 4.20.0 $(XFWM4_SMOKE_STAGE) \
+		src/tools/pkg/repo/_pkges/xfwm4-smoke-4.20.0.spkg 'Static xfwm4 window manager guest check'
+xfwm4-system-check: xfce-ui-smoke-package xfwm4-smoke-package $(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/xfwm4-test-tls
+	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
+		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
+		-keyout $(BUILD_DIR)/xfwm4-test-tls/server.key -out $(BUILD_DIR)/xfwm4-test-tls/ca.pem
+	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
+		$(MAKE) live-iso PKG_CA_CERT=$(BUILD_DIR)/xfwm4-test-tls/ca.pem
+	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
+		python3 src/user/tests/static-library-system-check.py --library xfwm4
+
 HOST_CC ?= cc
 PKG_HOST_FLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
 	-D_POSIX_C_SOURCE=200809L -DPKG_HOST -I$(PKG_DIR)

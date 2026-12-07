@@ -25,7 +25,7 @@
 #include "kernel/vfs.h"
 
 #define PROCESS_KERNEL_STACK_SIZE 65536U
-#define PROCESS_STACK_SIZE (64ULL * 1024ULL)
+#define PROCESS_STACK_SIZE (1024ULL * 1024ULL)
 #define PROCESS_STACK_PAGE_COUNT (PROCESS_STACK_SIZE / 4096ULL)
 #define PROCESS_STACK_TOP (0x00007ffffffff000ULL - 0x1000ULL)
 #define PROCESS_STACK_PAGE (PROCESS_STACK_TOP - PROCESS_STACK_SIZE)
@@ -1072,7 +1072,7 @@ map_process_stack(struct elf_loaded_image *image, bool startup_stack,
 
 	if (image == NULL || stack_pointer == NULL ||
 	    !pmm_alloc_contiguous(PROCESS_STACK_PAGE_COUNT,
-	    PROCESS_STACK_PAGE_COUNT, UINT64_MAX, &physical))
+	    1, UINT64_MAX, &physical))
 		return false;
 	if (hhdm > UINT64_MAX - physical ||
 	    PROCESS_STACK_SIZE - 1 > UINT64_MAX - (hhdm + physical)) {
@@ -2942,6 +2942,13 @@ process_user_exception(struct interrupt_frame *frame)
 	if (current_process == NULL) {
 		user_return_to_kernel(0x100U + frame->vector);
 	}
+	klog("user exception pid=");
+	klog_u64(current_process->group->pid);
+	klog(" vector="); klog_u64(frame->vector);
+	klog(" rip="); klog_u64(frame->rip);
+	klog(" rsp="); klog_u64(frame->user_rsp);
+	klog(" error="); klog_u64(frame->error_code);
+	klog("\n");
 	if (current_process != NULL)
 		current_process->group->exit_signal = frame->vector == 0 ? 8 :
 		    frame->vector == 6 ? 4 : 11;

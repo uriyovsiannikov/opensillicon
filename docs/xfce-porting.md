@@ -903,3 +903,25 @@ The libwnck Meson recipe respects default_library=static and omits the shared
 symbol-version script from static consumers. Startup notification is disabled.
 SHA256s: `905bcdb85847d6b8f8861e56b30cd6dc61eae67ecef4cd994a9f925a26a2c1fe`
 and `5094d1f0fcc1828cb1696d0d39d9e866ae32520c54d01f618f1a3c1e30c2085c`.
+
+### xfwm4 4.20 window manager
+
+The native static xfwm4 4.20.0 guest check now passes XFWM4_STATIC_OK.
+It starts the actual window manager on TinyX, observes its EWMH ownership,
+checks that the XfceTitledDialog has been reparented into a frame, and sends
+Space through QEMU's keyboard device to activate the focused GTK button.
+The inspected screenshot is `src/build/xfwm4-system-check/window.png`.
+Compositing, Epoxy, XPresent and startup notification are disabled. The
+session manager and accessibility bus are not yet present; their warnings
+remain visible. TinyX also reports unsupported Super modifier bindings.
+The source SHA256 is
+`a58b63e49397aa0d8d1dcf0636be93c8bb5926779aef5165e0852890190dcf06`.
+libxfce4ui's pkg-config metadata now includes its private SM/ICE dependencies.
+
+The first run faulted at loadSettings+0x2e (0x426d4e), with RSP
+0x7ffffffedde0 below the old 64 KiB stack mapping. Native process stacks
+now map 1 MiB, with page alignment rather than unnecessarily requiring the
+physical allocation to align to its entire size. Unhandled user exceptions
+log PID, vector, RIP, RSP and error code. This is a fixed allocated stack,
+not demand stack growth. The complete musl guest suite passed after the
+change, in addition to the actual xfwm4 window/input check.

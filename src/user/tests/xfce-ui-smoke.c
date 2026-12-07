@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
+#include <gdk/gdkx.h>
+#include <X11/Xatom.h>
 #include <libxfce4ui/libxfce4ui.h>
 #include <libxfce4util/libxfce4util.h>
 #include <xfconf/xfconf.h>
@@ -19,7 +21,8 @@
 #include <unistd.h>
 static unsigned draws, clicks;
 static GtkWidget *window, *button;
-static int passed;
+static int passed, with_wm, input_ready;
+static pid_t window_manager=-1;
 static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
  (void)widget; (void)cr; (void)data;
@@ -36,12 +39,44 @@ static void clicked(GtkButton *widget, gpointer data)
 static gboolean finish(gpointer data)
 {
  (void)data;
- gtk_button_clicked(GTK_BUTTON(button));
+ if(!with_wm) gtk_button_clicked(GTK_BUTTON(button));
  GtkAllocation allocation;
  gtk_widget_get_allocation(window, &allocation);
  passed = draws && clicks==1 && gtk_widget_get_mapped(window) &&
   allocation.width>=320 && allocation.height>=180;
+ if(with_wm) {
+  Display *display=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+  Window root,parent,*children=NULL; unsigned count=0;
+  Window xid=gdk_x11_window_get_xid(gtk_widget_get_window(window));
+  int framed=XQueryTree(display,xid,&root,&parent,&children,&count) && parent!=root;
+  if(children) XFree(children);
+  passed=passed && input_ready && framed;
+  if(!framed) fprintf(stderr,"XFWM4_FRAME_FAIL\n");
+ }
  gtk_main_quit();
+ return G_SOURCE_REMOVE;
+}
+static gboolean input_ready_check(gpointer data)
+{
+ (void)data;
+ int status=0;
+ if(window_manager>0 && waitpid(window_manager,&status,WNOHANG)==window_manager) {
+  fprintf(stderr,"XFWM4_EARLY_EXIT status=%d signal=%d\n",status,WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+  window_manager=-1; gtk_main_quit(); return G_SOURCE_REMOVE;
+ }
+ Display *display=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+ Atom actual; int format; unsigned long count,after; unsigned char *value=NULL;
+ int rc=XGetWindowProperty(display,DefaultRootWindow(display),
+  XInternAtom(display,"_NET_SUPPORTING_WM_CHECK",False),0,1,False,XA_WINDOW,
+  &actual,&format,&count,&after,&value);
+ int managed=rc==Success && format==32 && count==1 && value && *(Window *)value;
+ if(value) XFree(value);
+ if(!managed) return G_SOURCE_CONTINUE;
+ gtk_widget_grab_focus(button);
+ gtk_window_present(GTK_WINDOW(window));
+ gdk_display_flush(gdk_display_get_default());
+ input_ready=1;
+ puts("XFWM4_INPUT_READY");
  return G_SOURCE_REMOVE;
 }
 static int display_ready(void)
@@ -173,6 +208,12 @@ static int settings_check(void)
 int main(int argc, char **argv)
 {
  int framebuffer=0, status, result=1;
+ with_wm=argc>1 && !strcmp(argv[1],"--with-wm");
+ if(with_wm) {
+  argc=1; argv[1]=NULL;
+  setenv("FONTCONFIG_FILE","/usr/share/xfwm4-smoke/fonts.conf",1);
+  setenv("XDG_CONFIG_DIRS","/usr/etc/xdg",1);
+ }
  pid_t server=-1;
  if(!settings_check()) { stop_settings_daemon(); return 2; }
  FcConfig *fonts=FcConfigCreate();
@@ -187,7 +228,13 @@ int main(int argc, char **argv)
  for(i=0;i<200 && !display_ready();i++) {
   struct timespec delay={0,50000000}; nanosleep(&delay,NULL);
  }
- if(i==200 || !gtk_init_check(&argc,&argv)) goto cleanup;
+ if(i==200) goto cleanup;
+ if(with_wm) {
+  window_manager=fork();
+  if(window_manager==0) { execl("/usr/bin/xfwm4","xfwm4","--replace",(char *)NULL); _exit(127); }
+  if(window_manager<0) goto cleanup;
+ }
+ if(!gtk_init_check(&argc,&argv)) goto cleanup;
  window=xfce_titled_dialog_new();
  xfce_titled_dialog_set_subtitle(XFCE_TITLED_DIALOG(window),"Native settings and GTK verified");
  gtk_window_set_title(GTK_WINDOW(window),"XFCE 4.20 on OpenSillicon");
@@ -206,11 +253,16 @@ int main(int argc, char **argv)
  gtk_box_pack_start(GTK_BOX(box),button,FALSE,FALSE,8);
  g_signal_connect(window,"draw",G_CALLBACK(draw),NULL);
  gtk_widget_show_all(window);
- g_timeout_add(2000,finish,NULL);
+ if(with_wm) g_timeout_add(100,input_ready_check,NULL);
+ g_timeout_add(with_wm ? 10000 : 2000,finish,NULL);
  gtk_main();
  result=passed ? 0 : 1;
  gtk_widget_destroy(window);
 cleanup:
+ if(window_manager>0) {
+  kill(window_manager,SIGTERM); kill(window_manager,SIGKILL);
+  while(waitpid(window_manager,&status,0)<0 && errno==EINTR) {}
+ }
  if(server>0) {
   kill(server,SIGTERM); kill(server,SIGKILL);
   while(waitpid(server,&status,0)<0 && errno==EINTR) {}
@@ -218,7 +270,7 @@ cleanup:
  framebuffer=1; ioctl(STDOUT_FILENO,OS_TIOCSFB,&framebuffer);
  FcConfigDestroy(fonts);
  stop_settings_daemon();
- if(!result) puts("XFCE-UI_STATIC_OK");
+ if(!result) puts(with_wm ? "XFWM4_STATIC_OK" : "XFCE-UI_STATIC_OK");
  else fprintf(stderr,"XFCE_UI_FAIL draws=%u clicks=%u\n",draws,clicks);
  return result;
 }

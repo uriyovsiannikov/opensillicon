@@ -78,5 +78,9 @@ import sys
 from pathlib import Path
 base=Path(sys.argv[1]); prefix=base/'stage/usr'
 for src in (prefix/'lib/pkgconfig').glob('*.pc'):
- (base/'pkgconfig'/src.name).write_text(src.read_text().replace('prefix=/usr','prefix='+str(prefix)))
+ text=src.read_text()
+ if src.name=='libxfce4ui-2.pc' and 'Requires.private:' not in text:
+  text+='Requires.private: sm ice\n'
+  src.write_text(text)
+ (base/'pkgconfig'/src.name).write_text(text.replace('prefix=/usr','prefix='+str(prefix)))
 PYBUILD

@@ -10,9 +10,9 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf", "dbus", "gtk3", "xfce-ui"), default="pcre2")
+parser.add_argument("--library", choices=("pcre2", "libffi", "glib", "pixman", "fontconfig", "cairo", "harfbuzz", "fribidi", "pango", "gdk-pixbuf", "dbus", "gtk3", "xfce-ui", "xfwm4"), default="pcre2")
 library = parser.parse_args().library
-version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12", "dbus": "1.16.0", "gtk3": "3.24.43", "xfce-ui": "4.20.0"}[library]
+version = {"pcre2": "10.49", "libffi": "3.4.8", "glib": "2.80.5", "pixman": "0.42.2", "fontconfig": "2.15.0", "cairo": "1.18.4", "harfbuzz": "10.2.0", "fribidi": "1.0.16", "pango": "1.54.0", "gdk-pixbuf": "2.42.12", "dbus": "1.16.0", "gtk3": "3.24.43", "xfce-ui": "4.20.0", "xfwm4": "4.20.0"}[library]
 root = Path(__file__).resolve().parents[3]
 build = root / "src/build"
 output = build / (library + "-system-check")
@@ -38,7 +38,7 @@ def wait_for(process, expected, offset=0, timeout=60):
         text = log.read_text(errors="replace") if log.exists() else ""
         if expected in text[offset:]:
             return text
-        if (expected.endswith("_STATIC_OK") or expected.endswith("_WINDOW_DRAWN")) and "\nsh: command exited status" in text[offset:]:
+        if (expected.endswith("_STATIC_OK") or expected.endswith("_WINDOW_DRAWN") or expected.endswith("_INPUT_READY")) and "\nsh: command exited status" in text[offset:]:
             raise RuntimeError(f"Guest command failed while waiting for {expected!r}:\n{text[-4000:]}")
         if process.poll() is not None:
             raise RuntimeError(f"QEMU stopped while waiting for {expected!r}:\n{text[-4000:]}")
@@ -109,20 +109,29 @@ try:
                 offset = len(log.read_text(errors="replace"))
                 type_command("doas /bin/pkg update")
                 wait_for(q, "Repository updated:", offset, 60)
-                if library in ("gtk3", "xfce-ui"):
+                if library in ("gtk3", "xfce-ui", "xfwm4"):
                     offset = len(log.read_text(errors="replace"))
                     type_command("doas /bin/pkg add twm")
                     wait_for(q, "Installed twm 1.0.1", offset, 90)
-                if library == "xfce-ui":
+                if library in ("xfce-ui", "xfwm4"):
                     offset = len(log.read_text(errors="replace"))
                     type_command("doas /bin/pkg add dbus-smoke")
                     wait_for(q, "Installed dbus-smoke 1.16.0", offset, 90)
+                if library == "xfwm4":
+                    offset = len(log.read_text(errors="replace"))
+                    type_command("doas /bin/pkg add xfce-ui-smoke")
+                    wait_for(q, "Installed xfce-ui-smoke 4.20.0", offset, 90)
                 offset = len(log.read_text(errors="replace"))
                 type_command(f"doas /bin/pkg add {library}-smoke")
                 wait_for(q, f"Installed {library}-smoke {version}", offset, 60)
                 offset = len(log.read_text(errors="replace"))
-                type_command("dbus-run-session -- " + library + "-smoke" if library in ("dbus", "xfce-ui") else library + "-smoke")
-                if library in ("gtk3", "xfce-ui"):
+                type_command("dbus-run-session -- xfce-ui-smoke --with-wm" if library == "xfwm4" else "dbus-run-session -- " + library + "-smoke" if library in ("dbus", "xfce-ui") else library + "-smoke")
+                if library == "xfwm4":
+                    wait_for(q, "XFWM4_INPUT_READY", offset, 45)
+                    qmp("human-monitor-command", {"command-line": "sendkey spc 100"})
+                    time.sleep(0.3)
+                    qmp("screendump", {"filename": str(output / "window.png"), "format": "png"})
+                elif library in ("gtk3", "xfce-ui"):
                     wait_for(q, library.upper() + "_WINDOW_DRAWN", offset, 45)
                     qmp("screendump", {"filename": str(output / "window.png"), "format": "png"})
                 wait_for(q, library.upper() + "_STATIC_OK", offset, 30)
