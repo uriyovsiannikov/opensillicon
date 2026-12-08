@@ -972,3 +972,20 @@ processes, sends and receives data on every pair, closes them, and repeats
 the entire cycle to check reuse. UNIX_SOCKET_CAPACITY_OK and the full
 MUSL_PASS suite passed in the guest after this change. Combined-session
 validation is still in progress.
+
+### Native POSIX spawn and command status
+
+musl's posix_spawn now uses native fork with a private address space and
+its existing close-on-exec error pipe. The child resets musl thread state
+through __post_Fork, applies file actions/signals, then executes the target.
+No CLONE_VM/vfork semantics are claimed. Unsupported job-control attributes
+still report ENOSYS. The native shell's `-c` mode now returns the actual
+external command exit status instead of always returning zero.
+
+The native guest regression passed POSIX_SPAWN_NATIVE_OK and MUSL_PASS:
+stdout redirection, environment, fresh executable TLS/constructors, signal
+mask/default disposition, child exit status, missing-executable error
+propagation and system() statuses 37/127 are checked. The musl build also
+removes generic ENOSYS __clone/__set_thread_area objects that otherwise
+compete with native definitions, rebuilds archive membership, and tracks
+compiler-configuration changes for both ordinary and PIC archive objects.

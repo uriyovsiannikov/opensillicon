@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <pthread.h>
+#include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -2081,8 +2082,56 @@ static int unix_socket_capacity_check(void)
  return 0;
 }
 
+static int spawn_check(void)
+{
+ int descriptors[2]; CHECK(pipe2(descriptors,O_CLOEXEC)==0);
+ posix_spawn_file_actions_t actions; posix_spawnattr_t attr;
+ CHECK(posix_spawn_file_actions_init(&actions)==0 && posix_spawnattr_init(&attr)==0);
+ CHECK(posix_spawn_file_actions_adddup2(&actions,descriptors[1],1)==0);
+ CHECK(posix_spawn_file_actions_addclose(&actions,descriptors[0])==0);
+ CHECK(posix_spawn_file_actions_addclose(&actions,descriptors[1])==0);
+ sigset_t mask; sigemptyset(&mask); sigaddset(&mask,SIGUSR1);
+ CHECK(posix_spawnattr_setsigmask(&attr,&mask)==0);
+ struct sigaction ignored={.sa_handler=SIG_IGN},old_action;
+ sigemptyset(&ignored.sa_mask);
+ CHECK(sigaction(SIGUSR2,&ignored,&old_action)==0);
+ sigset_t defaults; sigemptyset(&defaults); sigaddset(&defaults,SIGUSR2);
+ CHECK(posix_spawnattr_setsigdefault(&attr,&defaults)==0);
+ CHECK(posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETSIGMASK|POSIX_SPAWN_SETSIGDEF)==0);
+ char *args[]={"spawn-check","--spawn-child-check",NULL};
+ char *environment[]={"SPAWN_NATIVE_CHECK=present",NULL}; pid_t child=-1;
+ CHECK(posix_spawn(&child,"/sbin/init",&actions,&attr,args,environment)==0 && child>0);
+ CHECK(close(descriptors[1])==0);
+ char output[32]={0}; CHECK(read(descriptors[0],output,sizeof(output)-1)==15 && !strcmp(output,"SPAWN_CHILD_OK\n"));
+ CHECK(close(descriptors[0])==0);
+ int status; CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==43);
+ CHECK(sigaction(SIGUSR2,&old_action,NULL)==0);
+ /* Unsupported job-control attributes must propagate an actual error. */
+ CHECK(posix_spawnattr_setpgroup(&attr,0)==0 && posix_spawnattr_setflags(&attr,POSIX_SPAWN_SETPGROUP)==0);
+ child=777;
+ CHECK(posix_spawn(&child,"/sbin/init",NULL,&attr,args,environment)==ENOSYS && child==777);
+ CHECK(posix_spawn_file_actions_destroy(&actions)==0 && posix_spawnattr_destroy(&attr)==0);
+ child=777;
+ CHECK(posix_spawn(&child,"/missing-spawn-command",NULL,NULL,args,environment)==ENOENT && child==777);
+ status=system("/sbin/init --spawn-exit-check");
+ CHECK(WIFEXITED(status) && WEXITSTATUS(status)==37);
+ status=system("/missing-system-command");
+ CHECK(WIFEXITED(status) && WEXITSTATUS(status)==127);
+ puts("POSIX_SPAWN_NATIVE_OK");
+ return 0;
+}
+
 int main(int argc, char **argv)
 {
+ if(argc==2 && !strcmp(argv[1],"--spawn-exit-check")) return 37;
+ if(argc==2 && !strcmp(argv[1],"--spawn-child-check")) {
+  sigset_t mask; struct sigaction action;
+  const char *value=getenv("SPAWN_NATIVE_CHECK");
+  if(!value || strcmp(value,"present") || constructed!=42 || tls!=123 ||
+    sigprocmask(SIG_SETMASK,NULL,&mask) || !sigismember(&mask,SIGUSR1) || sigaction(SIGUSR2,NULL,&action) || action.sa_handler!=SIG_DFL) return 123;
+  puts("SPAWN_CHILD_OK");
+  return 43;
+ }
  if(argc==3 && !strcmp(argv[1],"--shm-exec-check")) {
   const void *old_mapping=(void *)(uintptr_t)strtoull(argv[2],NULL,10);
   return write(1,old_mapping,1)==-1 && errno==EFAULT ? 30 : 123;
@@ -2141,6 +2190,8 @@ int main(int argc, char **argv)
  if(unmapself_result) return unmapself_result;
  int clear_tid_result=clear_tid_check();
  if(clear_tid_result) return clear_tid_result;
+ int spawn_result=spawn_check();
+ if(spawn_result) return spawn_result;
  int socket_capacity_result=unix_socket_capacity_check();
  if(socket_capacity_result) return socket_capacity_result;
  int pthread_result=pthread_check();

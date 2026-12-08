@@ -245,11 +245,14 @@ print_help_commands(void)
 		    "sh: cannot read PATH commands; listed internal commands only\n", stdout);
 }
 
+static int last_command_status;
+
 static void
 command_external(const char *const argv[], int background,
 	int interactive)
 {
 	const char *command = argv[0];
+	last_command_status = 1;
 	pid_t child;
 	pid_t wait_result;
 	int status = 0;
@@ -288,11 +291,13 @@ command_external(const char *const argv[], int background,
 		if (wait_result < 0)
 			print_error("waitpid", command);
 		else if (status != 0) {
+			last_command_status = WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 			printf("sh: command exited status %u\n",
 			    WIFSIGNALED(status) ? 128U + WTERMSIG(status) :
 			    (unsigned int)WEXITSTATUS(status));
-		}
+		} else last_command_status = 0;
 	} else {
+		last_command_status = 0;
 		background_children[background_child_count++] = child;
 	}
 resume_editor:
@@ -688,6 +693,7 @@ read_command_line(char *line)
 static int
 run_command(char *line, int interactive)
 {
+	last_command_status = 0;
 	char *arguments[ARGUMENT_CAPACITY + 1];
 	char *cursor = line;
 	size_t count = 0;
@@ -759,7 +765,7 @@ main(int argc, char **argv)
 	if (argc == 3 && strcmp(argv[1], "-c") == 0) {
 		/* A command shell has no line editor and does not own the tty. */
 		(void)run_command(argv[2], 0);
-		_exit(0);
+		_exit(last_command_status);
 	}
 	if (argc == 2 && strcmp(argv[1], "--xterm") == 0) {
 		xterm_cursor = 1;
