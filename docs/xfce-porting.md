@@ -957,3 +957,18 @@ its fallback PNG was absent and the panel aborted. A normal reference from
 _wnck_init now retains the resource object in static consumers. Both the
 resource accessor and constructor are present in the linked panel, and the
 rerun passed with the real tasklist visible.
+
+### Combined-session socket pressure
+
+The first xfce4-session run reached the real XFCE client startup sequence,
+but the kernel's 32 global UNIX socket endpoint slots were exhausted by
+X11, D-Bus and ICE connections. xfdesktop reported ENOBUFS and other clients
+could not open additional displays. The bounded endpoint table now has 128
+slots; its existing 64 KiB receive rings add approximately 6 MiB of static
+kernel storage. The per-process descriptor limit remains unchanged.
+
+A native musl regression keeps 64 endpoints open simultaneously across four
+processes, sends and receives data on every pair, closes them, and repeats
+the entire cycle to check reuse. UNIX_SOCKET_CAPACITY_OK and the full
+MUSL_PASS suite passed in the guest after this change. Combined-session
+validation is still in progress.

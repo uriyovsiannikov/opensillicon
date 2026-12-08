@@ -2046,6 +2046,41 @@ static int rename_check(void)
  return 0;
 }
 
+static int unix_socket_capacity_check(void)
+{
+ for(unsigned round=0;round<2;round++) {
+  int ready[2],release[2]; pid_t children[4];
+  CHECK(pipe(ready)==0 && pipe(release)==0);
+  for(unsigned i=0;i<4;i++) {
+   children[i]=fork(); CHECK(children[i]>=0);
+   if(children[i]==0) {
+    close(ready[0]); close(release[1]);
+    int pairs[8][2],ok=1; unsigned made=0;
+    for(;made<8;made++) {
+     if(socketpair(AF_UNIX,SOCK_STREAM,0,pairs[made])<0) { ok=0; break; }
+     char byte=0;
+     if(write(pairs[made][0],"S",1)!=1 || read(pairs[made][1],&byte,1)!=1 || byte!='S') ok=0;
+    }
+    char state=ok ? 'R' : 'F',go;
+    if(write(ready[1],&state,1)!=1 || read(release[0],&go,1)!=1) _exit(2);
+    for(unsigned j=0;j<made;j++) { close(pairs[j][0]); close(pairs[j][1]); }
+    _exit(ok ? 0 : 1);
+   }
+  }
+  close(ready[1]); close(release[0]);
+  int all_ready=1;
+  for(unsigned i=0;i<4;i++) { char state=0; if(read(ready[0],&state,1)!=1 || state!='R') all_ready=0; }
+  CHECK(write(release[1],"GO!!",4)==4);
+  for(unsigned i=0;i<4;i++) {
+   int status=0;
+   CHECK(waitpid(children[i],&status,0)==children[i] && WIFEXITED(status) && WEXITSTATUS(status)==0);
+  }
+  CHECK(all_ready && close(ready[0])==0 && close(release[1])==0);
+ }
+ puts("UNIX_SOCKET_CAPACITY_OK");
+ return 0;
+}
+
 int main(int argc, char **argv)
 {
  if(argc==3 && !strcmp(argv[1],"--shm-exec-check")) {
@@ -2106,6 +2141,8 @@ int main(int argc, char **argv)
  if(unmapself_result) return unmapself_result;
  int clear_tid_result=clear_tid_check();
  if(clear_tid_result) return clear_tid_result;
+ int socket_capacity_result=unix_socket_capacity_check();
+ if(socket_capacity_result) return socket_capacity_result;
  int pthread_result=pthread_check();
  if(pthread_result) return pthread_result;
  int umtx_result=umtx_check();

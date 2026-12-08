@@ -12,7 +12,8 @@
 #include "abi/unix_socket.h"
 #include "abi/socket.h"
 
-#define UNIX_SOCKET_LIMIT 32U
+/* X11, the session bus and ICE each consume endpoints for every client. */
+#define UNIX_SOCKET_LIMIT 128U
 #define UNIX_SOCKET_BACKLOG 8U
 
 struct unix_socket_state {
