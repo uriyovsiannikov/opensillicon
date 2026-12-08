@@ -999,3 +999,22 @@ passed XFCE_LOGIN_ENV_OK against getpwuid(getuid()). This fixes iceauth's
 missing authority filename, while preserving the existing account layout:
 the shipped user still has /tmp as its home. A persistent private home and
 reboot validation remain pending.
+
+### ICE transport and authority locking
+
+Xtrans now uses its real UNIX listener/reset/directory implementation and
+unlinks listener endpoints on close. Local UNIX network IDs accept the
+actual gethostname() result as well as the existing local aliases. TCP
+remains disabled. Native libICE authority locks use flock on a stable
+0600 sidecar inode; the lock file remains in place to avoid unlink/reopen
+races. Up to sixteen authority locks per process are tracked. Kernel lock
+ownership replaces timestamp-based stale-lock breaking: crashed writers
+release their descriptors automatically, and live locks are not stolen.
+
+The guest passed ICE_AUTH_LOCK_OK: a separately exec'd process is denied
+while a lock is held, succeeds after unlock, and a process exiting without
+unlock does not retain the lock. After the console environment fix,
+xfce4-session installs its real MIT-MAGIC-COOKIE-1 authority entries and
+starts clients without the earlier authentication rejection. Authentication
+is retained; no host-authentication bypass was added. The full combined
+session check remains pending on Thunar command-line forwarding.

@@ -52,6 +52,7 @@ CPPFLAGS="$common_cpp -I$root/src/build/x11/prefix/include -I$root/src/build/xre
 	"$source/configure" --build="$build_triplet" --host=x86_64-elf \
 	--prefix=/usr --disable-shared --enable-static \
 	--disable-silent-rules
+printf "\niceauth_DEPENDENCIES += %s %s\n" "$root/src/build/x11/prefix/lib/libICE.a" "$root/src/build/musl/sysroot/lib/libc.a" >> "$build/Makefile"
 build_component "LIB iceauth $version build" make -j4
 build_component "LIB iceauth $version install" make \
 	install DESTDIR="$base/stage"

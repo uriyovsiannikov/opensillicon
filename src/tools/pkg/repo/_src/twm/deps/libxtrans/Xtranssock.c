@@ -974,12 +974,6 @@ TRANS(SocketUNIXCreateListener) (XtransConnInfo ciptr, const char *port,
 				 unsigned int flags)
 
 {
-#ifdef OPEN_SILLICON
-	(void) ciptr;
-	(void) port;
-	(void) flags;
-	return TRANS_CREATE_LISTENER_FAILED;
-#else
     struct sockaddr_un	sockname;
     int			namelen;
     int			oldUmask;
@@ -1078,7 +1072,7 @@ TRANS(SocketUNIXCreateListener) (XtransConnInfo ciptr, const char *port,
     (void) umask (oldUmask);
 
     return 0;
-#endif
+
 }
 
 
@@ -1086,10 +1080,6 @@ static int
 TRANS(SocketUNIXResetListener) (XtransConnInfo ciptr)
 
 {
-#ifdef OPEN_SILLICON
-	(void) ciptr;
-	return TRANS_RESET_FAILURE;
-#else
     /*
      * See if the unix domain socket has disappeared.  If it has, recreate it.
      */
@@ -1162,7 +1152,7 @@ TRANS(SocketUNIXResetListener) (XtransConnInfo ciptr)
     }
 
     return status;
-#endif
+
 }
 
 #endif /* UNIXCONN */
@@ -1738,9 +1728,14 @@ UnixHostReallyLocal (const char *host)
 
 {
 #ifdef OPEN_SILLICON
-	/* Only local X sockets are enabled on this target. */
-	return host == NULL || *host == '\0' || strcmp(host, "unix") == 0 ||
-	    strcmp(host, "localhost") == 0 || strcmp(host, "127.0.0.1") == 0;
+	char hostname[256];
+	/* ICE publishes the actual local hostname in its UNIX network IDs. */
+	if (host == NULL || *host == '\0' || strcmp(host, "unix") == 0 ||
+	    strcmp(host, "localhost") == 0 || strcmp(host, "127.0.0.1") == 0)
+		return 1;
+	return gethostname(hostname, sizeof(hostname)) == 0 &&
+	    memchr(hostname, '\0', sizeof(hostname)) != NULL &&
+	    strcmp(host, hostname) == 0;
 #else
     char hostnamebuf[256];
 
@@ -2358,11 +2353,7 @@ TRANS(SocketUNIXClose) (XtransConnInfo ciptr)
     {
 	if (!(ciptr->flags & TRANS_NOUNLINK
 	    || ciptr->transptr->flags & TRANS_ABSTRACT))
-#ifndef OPEN_SILLICON
 		unlink (sockname->sun_path);
-#else
-		(void)0;
-#endif
     }
 
     return ret;

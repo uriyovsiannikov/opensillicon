@@ -462,11 +462,6 @@ TRANS(WSAStartup) (void)
 static int
 trans_mkdir(const char *path, int mode)
 {
-#ifdef OPEN_SILLICON
-	(void) path;
-	(void) mode;
-	return -1;
-#else
     struct stat buf;
 
     if (lstat(path, &buf) != 0) {
@@ -631,7 +626,7 @@ trans_mkdir(const char *path, int mode)
 
     /* In all other cases, fail */
     return -1;
-#endif
+
 }
 
 #endif /* TRANS_SERVER */

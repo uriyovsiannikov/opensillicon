@@ -136,6 +136,27 @@ IceAuthFileName (void)
 
 
 
+#ifdef OPEN_SILLICON
+#include <sys/file.h>
+#include <pthread.h>
+
+/* A stable sidecar inode avoids the unlink/reopen race between writers.
+ * Native flock releases the lock when its final descriptor closes, including
+ * process exit. Authority data can still be atomically replaced by rename. */
+static pthread_mutex_t auth_locks_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct { char *name; int fd; int held; } auth_locks[16];
+
+static void
+native_auth_unlock_slot(unsigned int slot)
+{
+    flock(auth_locks[slot].fd, LOCK_UN);
+    close(auth_locks[slot].fd);
+    free(auth_locks[slot].name);
+    auth_locks[slot].name = NULL;
+    auth_locks[slot].held = 0;
+}
+#endif
+
 int
 IceLockAuthFile (
 	const char *file_name,
@@ -145,12 +166,66 @@ IceLockAuthFile (
 )
 {
 #ifdef OPEN_SILLICON
-	/* OpenSillicon has no hard-link based auth-file lock primitive. */
-	(void) file_name;
-	(void) retries;
-	(void) timeout;
-	(void) dead;
-	return IceAuthLockError;
+    unsigned int slot;
+    int fd, result = IceAuthLockTimeout;
+    char path[1025];
+    struct stat status;
+    (void) dead; /* Kernel ownership, not a file timestamp, determines liveness. */
+    if (!file_name || strlen(file_name) > sizeof(path) - 3 || timeout < 0)
+        return IceAuthLockError;
+    if (retries <= 0)
+        return IceAuthLockTimeout;
+    snprintf(path, sizeof(path), "%s-l", file_name);
+    fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return IceAuthLockError;
+    if (fstat(fd, &status) < 0 || !S_ISREG(status.st_mode)) {
+        close(fd);
+        return IceAuthLockError;
+    }
+    pthread_mutex_lock(&auth_locks_mutex);
+    for (slot = 0; slot < sizeof(auth_locks)/sizeof(auth_locks[0]); slot++)
+        if (auth_locks[slot].name && strcmp(auth_locks[slot].name, file_name) == 0)
+            break;
+    if (slot != sizeof(auth_locks)/sizeof(auth_locks[0])) {
+        pthread_mutex_unlock(&auth_locks_mutex);
+        close(fd);
+        return IceAuthLockError;
+    }
+    for (slot = 0; slot < sizeof(auth_locks)/sizeof(auth_locks[0]); slot++)
+        if (!auth_locks[slot].name)
+            break;
+    if (slot == sizeof(auth_locks)/sizeof(auth_locks[0])) {
+        pthread_mutex_unlock(&auth_locks_mutex);
+        close(fd);
+        return IceAuthLockError;
+    }
+    auth_locks[slot].name = strdup(file_name);
+    if (!auth_locks[slot].name) {
+        pthread_mutex_unlock(&auth_locks_mutex);
+        close(fd);
+        return IceAuthLockError;
+    }
+    auth_locks[slot].fd = fd;
+    pthread_mutex_unlock(&auth_locks_mutex);
+    while (retries-- > 0) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            pthread_mutex_lock(&auth_locks_mutex);
+            auth_locks[slot].held = 1;
+            pthread_mutex_unlock(&auth_locks_mutex);
+            return IceAuthLockSuccess;
+        }
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            result = IceAuthLockError;
+            break;
+        }
+        if (retries > 0)
+            sleep((unsigned int)timeout);
+    }
+    pthread_mutex_lock(&auth_locks_mutex);
+    native_auth_unlock_slot(slot);
+    pthread_mutex_unlock(&auth_locks_mutex);
+    return result;
 #else
     char	creat_name[1025], link_name[1025];
     struct stat	statb;
@@ -226,8 +301,16 @@ IceUnlockAuthFile (
 )
 {
 #ifdef OPEN_SILLICON
-	/* No lock can be acquired by IceLockAuthFile on this target. */
-	(void) file_name;
+    if (!file_name)
+        return;
+    pthread_mutex_lock(&auth_locks_mutex);
+    for (unsigned int slot = 0; slot < sizeof(auth_locks)/sizeof(auth_locks[0]); slot++) {
+        if (auth_locks[slot].name && auth_locks[slot].held && strcmp(auth_locks[slot].name, file_name) == 0) {
+            native_auth_unlock_slot(slot);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&auth_locks_mutex);
 #else
 #ifndef WIN32
     char	creat_name[1025];
