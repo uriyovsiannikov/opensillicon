@@ -20,4 +20,23 @@ struct os_unix_ucred {
 	uint32_t gid;
 };
 
+/* Native stream message interface; descriptor arrays contain signed FD numbers.
+ * Receives replace descriptor_count with the installed count. All addresses
+ * are user virtual addresses and all structure fields have fixed widths. */
+#define OS_UNIX_RIGHTS_MAX 16U
+#define OS_UNIX_MSG_PEEK 0x01U
+#define OS_UNIX_MSG_CLOEXEC 0x02U
+#define OS_UNIX_MSG_DONTWAIT 0x04U
+#define OS_UNIX_MSG_NOSIGNAL 0x08U
+#define OS_UNIX_MSG_CTRUNC 0x01U
+struct os_unix_message {
+ uint64_t vectors;
+ uint64_t descriptors;
+ uint32_t vector_count;
+ uint32_t descriptor_count;
+ uint32_t flags;
+ uint32_t result_flags;
+};
+_Static_assert(sizeof(struct os_unix_message) == 32, "Unix message ABI size");
+
 #endif

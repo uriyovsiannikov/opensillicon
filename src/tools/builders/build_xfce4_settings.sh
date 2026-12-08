@@ -33,6 +33,15 @@ if [ ! -f "$source/configure" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+for name in xfce4-settings-numlock-without-xkb xfce4-settings-mouse-without-xinput; do
+	patch_file="$root/src/tools/builders/patches/$name.patch"
+	if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
+		patch -d "$source" -p1 < "$patch_file"
+	else
+		patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
+	fi
+done
+
 host_cc=${CC:-gcc}
 gcc_include=$($host_cc -print-file-name=include)
 build_triplet=$(sh "$source/config.guess")

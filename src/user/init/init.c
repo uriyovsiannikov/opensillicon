@@ -1,4 +1,6 @@
 #include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <sys/opensillicon.h>
 #include "common/logo_pixels.h"
@@ -90,6 +92,12 @@ int
 main(void)
 {
 	setvbuf(stdout, NULL, _IONBF, 0);
+	/* The filesystem retains the pathname if X is interrupted by a reboot. */
+	const char *display_socket = "/tmp/.X11-unix/X0";
+	struct stat display_status;
+	if (getpid() == 1 && lstat(display_socket, &display_status) == 0 &&
+	    S_ISSOCK(display_status.st_mode) && unlink(display_socket) < 0)
+		perror("init: remove stale X display socket");
 	show_init_banner();
 	puts("\033[34m*\033[0m Initializing init ...                       \033[32m[ OK ]\033[0m");
 	service_manager();

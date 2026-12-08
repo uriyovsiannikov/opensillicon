@@ -32,7 +32,16 @@ def configure(name,source,args):
  if not (path/'Makefile').exists():
   run([source/'configure','--host=x86_64-unknown-linux-gnu','--build=x86_64-pc-linux-gnu','--disable-shared','--enable-static',*args],path,'configure.log')
  return path
-def make(path,*targets):run(['make','-j'+JOBS,*targets],path,'build.log')
+def make(path, *targets):
+ makefile = (path / 'Makefile').read_text()
+ source = Path(re.search(r'^srcdir\s*=\s*(.+)$', makefile, re.M)[1])
+ top = Path(re.search(r'^top_srcdir\s*=\s*(.+)$', makefile, re.M)[1])
+ # These generated files ship with the releases and use their original tools.
+ generated = [source / 'Makefile.in', top / 'configure', top / 'aclocal.m4', top / 'config.h.in']
+ if source == SRC / 'deps/gtk+-1.2.10/gtk':
+  generated.extend(source / name for name in ('gtkmarshal.c', 'gtkmarshal.h', 'stamp-gtkmarshal.h'))
+ old_files = [f'--old-file={file}' for file in generated if file.is_file()]
+ run(['make', '-j' + JOBS, *old_files, *targets], path, 'build.log')
 def edit_config(path):
  s=path.read_text()
  for key in ['HAVE_FTS_H','HAVE_SCHED_H','HAVE_SYS_SCHED_H','HAVE_SYS_SYSCTL_H','HAVE_SYS_PARAM_H','HAVE_MNTENT_H','HAVE_GETMNTENT']:

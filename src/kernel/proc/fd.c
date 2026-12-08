@@ -129,20 +129,24 @@ fd_object_put(struct fd_object *object)
 {
 	if (object == NULL || object->immortal)
 		return;
+	void (*collect)(void) = object->operations->collect;
 	uint32_t previous = __atomic_fetch_sub(&object->references, 1,
 	    __ATOMIC_ACQ_REL);
 	if (previous == 0) {
 		klog("panic: file reference count underflow\n");
 		kernel_halt();
 	}
-	if (previous != 1)
+	if (previous != 1) {
+		if (collect != NULL) collect();
 		return;
+	}
 	if (object->operations->close != NULL)
 		object->operations->close(object->context);
 	if (!kheap_free(object)) {
 		klog("panic: cannot release file object\n");
 		kernel_halt();
 	}
+	if (collect != NULL) collect();
 }
 
 void
@@ -229,7 +233,14 @@ fd_find_free_descriptor(struct fd_table *table)
 int
 fd_install(struct fd_table *table, struct fd_object *object)
 {
+	return fd_install_flags(table, object, 0);
+}
+
+int
+fd_install_flags(struct fd_table *table, struct fd_object *object, uint32_t descriptor_flags)
+{
 	unsigned int descriptor;
+	if (descriptor_flags & ~OS_FD_CLOEXEC) return -EINVAL;
 	if (object == NULL)
 		return -EINVAL;
 	if (table == NULL) return -EINVAL;
@@ -241,7 +252,7 @@ fd_install(struct fd_table *table, struct fd_object *object)
 		return -EMFILE;
 	}
 	table->entries[descriptor] = object;
-	table->descriptor_flags[descriptor] = 0;
+	table->descriptor_flags[descriptor] = descriptor_flags;
 	spinlock_unlock_irqrestore(&table->lock, flags);
 	return (int)descriptor;
 }

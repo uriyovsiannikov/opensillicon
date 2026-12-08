@@ -30,14 +30,14 @@ if [ ! -f "$source/meson.build" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
-# Headers expose SCM_RIGHTS vocabulary, but native ancillary FD transfer is
-# not implemented. Do not advertise a transport capability the kernel lacks.
+# Restore upstream capability detection now that native UNIX descriptor
+# transfer implements SCM_RIGHTS and close-on-exec reception.
 python3 - "$source/meson.build" <<'PYBUILD'
 import sys
 from pathlib import Path
 p=Path(sys.argv[1]); s=p.read_text()
-s=s.replace("config.set('HAVE_UNIX_FD_PASSING', has_scm_rights)",
-            "config.set('HAVE_UNIX_FD_PASSING', has_scm_rights and host_machine.system() != 'opensillicon')")
+s=s.replace("config.set('HAVE_UNIX_FD_PASSING', has_scm_rights and host_machine.system() != 'opensillicon')",
+            "config.set('HAVE_UNIX_FD_PASSING', has_scm_rights)")
 p.write_text(s)
 PYBUILD
 

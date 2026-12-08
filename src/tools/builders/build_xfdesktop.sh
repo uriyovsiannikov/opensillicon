@@ -33,12 +33,14 @@ if [ ! -f "$source/configure" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
-patch_file="$root/src/tools/builders/patches/xfdesktop-backdrop-lifetime.patch"
-if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
- patch -d "$source" -p1 < "$patch_file"
-else
- patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
-fi
+for name in xfdesktop-backdrop-lifetime xfdesktop-desktop-directory xfdesktop-optional-directory-monitors; do
+	patch_file="$root/src/tools/builders/patches/$name.patch"
+	if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
+		patch -d "$source" -p1 < "$patch_file"
+	else
+		patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
+	fi
+done
 
 host_cc=${CC:-gcc}
 gcc_include=$($host_cc -print-file-name=include)

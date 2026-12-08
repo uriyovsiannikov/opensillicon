@@ -228,6 +228,11 @@ main(int argc, char **argv)
 	    (error = add_directory("/var/db", 0755)) != 0 ||
 	    (error = add_directory("/var/db/pkg", 0755)) != 0 ||
 	    (error = add_directory("/tmp", 01777)) != 0 ||
+	    (error = add_directory("/tmp/.ICE-unix", 01777)) != 0 ||
+	    (error = add_directory("/tmp/.X11-unix", 01777)) != 0 ||
+	    (error = add_directory("/home", 0755)) != 0 ||
+	    (error = add_directory("/home/user", 0700)) != 0 ||
+	    (error = vfs_chown_as("/home/user", 1000, 1000, 0, 0)) != 0 ||
 	    (error = add_file("/sbin/init", argv[2], 0755)) != 0 ||
 	    (error = add_file("/bin/sh", argv[3], 0755)) != 0) {
 		fprintf(stderr, "SilliconFS population failed: %d\n", error);
@@ -371,7 +376,7 @@ main(int argc, char **argv)
 	{
 		static const char passwd[] =
 		    "root:*:0:0:OpenSillicon root:/:/bin/sh\n"
-		    "user:*:1000:1000:OpenSillicon user:/tmp:/bin/sh\n";
+		    "user:*:1000:1000:OpenSillicon user:/home/user:/bin/sh\n";
 		static const char group[] = "root:*:0:\nuser:*:1000:\n";
 		static const char hosts[] = "127.0.0.1 localhost\n";
 		static const char pkg_conf[] = "https://packages.chipset.bond\n";

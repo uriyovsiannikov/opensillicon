@@ -30,6 +30,13 @@ if [ ! -f "$source/meson.build" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+patch_file="$root/src/tools/builders/patches/gtk3-static-builder-cursor.patch"
+if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
+	patch -d "$source" -p1 < "$patch_file"
+else
+	patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
+fi
+
 # Loadable print backends cannot be used by a static-only process. Core GTK
 # still builds its printing API; printer/PDF backends are not yet integrated.
 python3 - "$source/modules/meson.build" <<'PYBUILD'

@@ -1,5 +1,6 @@
 /* OpenSillicon graphical session supervisor. */
 #include "abi/ioctl.h"
+#include "abi/process_info.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -8,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
@@ -44,19 +47,101 @@ static pid_t launch(char *const argv[])
 	return pid;
 }
 
-int main(void)
+static int xfce_environment(char *runtime)
 {
+	const char *home = getenv("HOME");
+	if (!home || *home != '/') {
+		errno = EINVAL;
+		return -1;
+	}
+	const char *config_dirs = getenv("XDG_CONFIG_DIRS");
+	if ((!config_dirs || !*config_dirs) && setenv("XDG_CONFIG_DIRS", "/usr/etc/xdg", 1) < 0)
+		return -1;
+	if (setenv("DESKTOP_SESSION", "xfce", 1) < 0 ||
+	    setenv("XDG_SESSION_TYPE", "x11", 1) < 0 ||
+	    setenv("XDG_CURRENT_DESKTOP", "XFCE", 1) < 0 ||
+	    setenv("XDG_MENU_PREFIX", "xfce-", 1) < 0 ||
+	    unsetenv("SESSION_MANAGER") < 0)
+		return -1;
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	struct stat st;
+	if (dir && *dir == '/' && stat(dir, &st) == 0 && S_ISDIR(st.st_mode) &&
+	    st.st_uid == geteuid() && (st.st_mode & 0777) == 0700)
+		return 0;
+	strcpy(runtime, "/tmp/xfce-session-XXXXXX");
+	if (!mkdtemp(runtime)) {
+		*runtime = '\0';
+		return -1;
+	}
+	return setenv("XDG_RUNTIME_DIR", runtime, 1);
+}
+
+static int stop_child(pid_t child, unsigned grace_intervals)
+{
+	if (child <= 0 || waitpid(child, NULL, WNOHANG) == child) return 0;
+	if (kill(child, SIGTERM) < 0 && errno != ESRCH) return -1;
+	for (unsigned i = 0; i < grace_intervals; i++) {
+		pid_t state = waitpid(child, NULL, WNOHANG);
+		if (state == child || (state < 0 && errno == ECHILD)) return 0;
+		struct timespec delay = {0, 100000000};
+		nanosleep(&delay, NULL);
+	}
+	if (waitpid(child, NULL, WNOHANG) == child) return 0;
+	if (kill(child, SIGKILL) < 0 && errno != ESRCH) return -1;
+	pid_t result;
+	do result = waitpid(child, NULL, 0); while (result < 0 && errno == EINTR);
+	return result < 0 && errno != ECHILD ? -1 : 0;
+}
+
+static int stop_xfce_clients(pid_t server)
+{
+	struct os_process_info processes[OS_PROCESS_INFO_MAX];
+	uint64_t parent = getpid();
+	int error = 0;
+	/* On OpenSillicon, orphaned children are adopted by their grandparent.
+	 * Reap the D-Bus runner's remaining descendants before closing X. */
+	for (;;) {
+		size_t size = sizeof(processes);
+		if (sysctlbyname("kern.proc.all", processes, &size, NULL, 0) < 0)
+			return -1;
+		int found = 0;
+		for (size_t i = 0; i < size / sizeof(processes[0]); i++) {
+			if (processes[i].parent_pid != parent || processes[i].pid == (uint64_t)server)
+				continue;
+			if (stop_child((pid_t)processes[i].pid, 10) < 0)
+				error = errno;
+			else
+				found = 1;
+		}
+		if (!found) {
+			errno = error;
+			return error ? -1 : 0;
+		}
+	}
+}
+
+int main(int argc, char **argv)
+{
+	int xfce = argc == 2 && !strcmp(argv[1], "xfce");
+	if (argc != 1 && !xfce) {
+		fputs("usage: startx [xfce]\n", stderr);
+		return 2;
+	}
 	if (setenv("DISPLAY", ":0", 1) < 0) {
 		perror("startx: set DISPLAY");
 		return 1;
 	}
 	char *server_args[] = {"/usr/bin/X", ":0", NULL};
 	char *wm_args[] = {"/usr/bin/twm", "-display", ":0", "-f", "/usr/etc/twmrc", NULL};
+	char *xfce_args[] = {"/usr/bin/dbus-run-session", "--", "/usr/bin/xfce4-session", NULL};
 	char *wallpaper_args[] = {"/usr/bin/feh", "--no-fehbg", "--bg-fill",
 	    "/usr/share/xorg/background.jpg", NULL};
 	char *term_args[] = {"/usr/bin/xterm", "-display", ":0", "-geometry", "80x24+40+40",
 	    "-e", "/bin/sh", "--xterm", NULL};
+	char **commands[] = {server_args, xfce ? xfce_args : wm_args,
+	    xfce ? NULL : wallpaper_args, xfce ? NULL : term_args};
 	pid_t children[4] = {-1, -1, -1, -1};
+	char runtime[sizeof("/tmp/xfce-session-XXXXXX")] = "";
 	int result = 1, fd, status, framebuffer_console = 0;
 	const char *failed_child = NULL;
 	int failed_status = 0;
@@ -64,11 +149,15 @@ int main(void)
 	int failure_error = 0;
 	/* Check executables before taking over the framebuffer. */
 	for (unsigned i = 0; i < 4; i++) {
-		const char *path = i == 0 ? server_args[0] : i == 1 ? wm_args[0] :
-		    i == 2 ? wallpaper_args[0] : term_args[0];
+		if (!commands[i]) continue;
+		const char *path = commands[i][0];
 		fd = open(path, 0);
 		if (fd < 0) { fprintf(stderr, "startx: missing %s\n", path); return 1; }
 		close(fd);
+	}
+	if (xfce && access(xfce_args[2], X_OK) < 0) {
+		fprintf(stderr, "startx: cannot execute %s: %s\n", xfce_args[2], strerror(errno));
+		return 1;
 	}
 	fd = display_socket();
 	if (fd >= 0) { close(fd); fputs("startx: display :0 already active\n", stderr); return 1; }
@@ -83,7 +172,10 @@ int main(void)
 		perror("startx: cannot suppress framebuffer console output");
 		return 1;
 	}
-	children[0] = launch(server_args);
+	if (xfce && xfce_environment(runtime) < 0) {
+		failure = "configure XFCE session environment"; failure_error = errno; goto cleanup;
+	}
+	children[0] = launch(commands[0]);
 	if (children[0] < 0) { failure = "fork X server"; failure_error = errno; goto cleanup; }
 	for (unsigned i = 0; i < 200 && !stopping; i++) {
 		fd = display_socket();
@@ -96,16 +188,20 @@ int main(void)
 		goto cleanup;
 	}
 	close(fd);
-	children[1] = launch(wm_args);
-	if (children[1] < 0) { failure = "fork window manager"; failure_error = errno; goto cleanup; }
+	children[1] = launch(commands[1]);
+	if (children[1] < 0) { failure = "fork desktop session"; failure_error = errno; goto cleanup; }
+	if (xfce) {
+		puts("startx: TinyX and XFCE launched");
+		goto supervise;
+	}
 	{
 		struct timespec delay = {0, 300000000};
 		nanosleep(&delay, NULL);
 	}
 	/* The terminal must remain available even if wallpaper decoding stalls. */
-	children[3] = launch(term_args);
+	children[3] = launch(commands[3]);
 	if (children[3] < 0) { failure = "fork terminal"; failure_error = errno; goto cleanup; }
-	children[2] = launch(wallpaper_args);
+	children[2] = launch(commands[2]);
 	if (children[2] < 0) { failure = "fork wallpaper client"; failure_error = errno; goto cleanup; }
 	for (unsigned i = 0; i < 100 && !stopping; i++) {
 		pid_t pid = waitpid(children[2], &status, WNOHANG);
@@ -129,6 +225,7 @@ int main(void)
 		children[2] = -1;
 	}
 	puts("startx: TinyX, twm and xterm launched");
+supervise:
 	while (!stopping) {
 		pid_t pid = waitpid(-1, &status, 0);
 		if (pid < 0) {
@@ -138,25 +235,39 @@ int main(void)
 		}
 		for (unsigned i = 0; i < 4; i++) {
 			if (children[i] != pid) continue;
-			failed_child = i == 0 ? server_args[0] : i == 1 ? wm_args[0] :
-			    i == 2 ? wallpaper_args[0] : term_args[0];
+			failed_child = commands[i][0];
 			failed_status = status;
 			children[i] = -1;
 		}
+		if (!failed_child) continue;
 		result = WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 		break;
 	}
 cleanup:
 	if (stopping) result = 0;
 	/* Clients leave first so they can still communicate with the server. */
-	for (int i = 3; i >= 0; i--) {
-		if (children[i] <= 0) continue;
-		kill(children[i], SIGTERM);
-		/* SIGKILL guarantees cleanup even if the child ignores SIGTERM. */
-		struct timespec delay = {0, 100000000};
-		nanosleep(&delay, NULL);
-		kill(children[i], SIGKILL);
-		while (waitpid(children[i], &status, 0) < 0 && errno == EINTR) {}
+	for (int i = 3; i >= 1; i--)
+		if (stop_child(children[i], xfce ? 10 : 1) < 0) perror("startx: stop session client");
+	if (xfce && stop_xfce_clients(children[0]) < 0) {
+		failure = "reap XFCE clients";
+		failure_error = errno;
+		result = 1;
+	}
+	if (stop_child(children[0], 20) < 0) {
+		perror("startx: stop X server");
+		result = 1;
+	}
+	if (*runtime && rmdir(runtime) < 0 && errno != ENOENT) {
+		/* Session services can leave files in the private fallback directory. */
+		char *remove_args[] = {"/bin/rm", "-rf", "--", runtime, NULL};
+		pid_t cleaner = launch(remove_args), waited;
+		do {
+			waited = cleaner > 0 ? waitpid(cleaner, &status, 0) : -1;
+		} while (cleaner > 0 && waited < 0 && errno == EINTR);
+		if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) {
+			fputs("startx: could not remove the XFCE runtime directory\n", stderr);
+			result = 1;
+		}
 	}
 	framebuffer_console = 1;
 	if (ioctl(STDOUT_FILENO, OS_TIOCSFB, &framebuffer_console) < 0)

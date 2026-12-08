@@ -285,7 +285,9 @@ long __os_syscall(long n,long a,long b,long c,long d,long e,long f)
   return r<0 ? r : -EINVAL;
  }
  case SYS_fstat: s=SYSCALL_FSTAT; break;
- case SYS_newfstatat: s=SYSCALL_FSTATAT; break;
+ case SYS_newfstatat:
+  /* statx falls back to fstatat with this hint. There are no automounts. */
+  return call(SYSCALL_FSTATAT,a,b,c,d & ~AT_NO_AUTOMOUNT,0,0);
  case SYS_stat: return call(SYSCALL_FSTATAT,AT_FDCWD,a,b,0,0,0);
  case SYS_lstat: return call(SYSCALL_FSTATAT,AT_FDCWD,a,b,AT_SYMLINK_NOFOLLOW,0,0);
  case SYS_getdents64:

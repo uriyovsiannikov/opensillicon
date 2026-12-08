@@ -621,7 +621,9 @@ $(AT_SPI_ATK_READY): src/tools/builders/build_at_spi2_atk.sh src/tools/builders/
 	sh src/tools/builders/build_at_spi2_atk.sh
 $(XRANDR_ARCHIVE): src/tools/builders/build_xrandr.sh src/tools/builders/meson_cross.py $(XRENDER_ARCHIVE)
 	sh src/tools/builders/build_xrandr.sh
-$(GTK3_READY): src/tools/builders/build_gtk3.sh src/tools/builders/meson_cross.py $(PANGO_READY) $(GDK_PIXBUF_READY) $(AT_SPI_ATK_READY) $(EPOXY_READY) $(XRANDR_ARCHIVE)
+$(GTK3_READY): src/tools/builders/build_gtk3.sh src/tools/builders/meson_cross.py \
+		src/tools/builders/patches/gtk3-static-builder-cursor.patch $(PANGO_READY) \
+		$(GDK_PIXBUF_READY) $(AT_SPI_ATK_READY) $(EPOXY_READY) $(XRANDR_ARCHIVE)
 	sh src/tools/builders/build_gtk3.sh
 
 GTK3_SMOKE := $(BUILD_DIR)/gtk3/gtk3-smoke.elf
@@ -667,7 +669,8 @@ $(LIBXFCE4UTIL_ARCHIVE): src/tools/builders/build_libxfce4util.sh src/tools/buil
 	sh src/tools/builders/build_libxfce4util.sh
 $(XFCONF_ARCHIVE): src/tools/builders/build_xfconf.sh $(LIBXFCE4UTIL_ARCHIVE) src/tools/builders/meson_cross.py
 	sh src/tools/builders/build_xfconf.sh
-$(LIBXFCE4UI_ARCHIVE): src/tools/builders/build_libxfce4ui.sh $(XFCONF_ARCHIVE) $(GTK3_READY) src/tools/builders/meson_cross.py
+$(LIBXFCE4UI_ARCHIVE): src/tools/builders/build_libxfce4ui.sh src/tools/builders/patches/libxfce4ui-static-dialog-resource.patch \
+		$(XFCONF_ARCHIVE) $(GTK3_READY) src/tools/builders/meson_cross.py
 	sh src/tools/builders/build_libxfce4ui.sh
 
 XFCE_UI_SMOKE := $(BUILD_DIR)/xfce-ui/xfce-ui-smoke.elf
@@ -1053,8 +1056,12 @@ $(BUILD_DIR)/pkg/xorg-stage.ready: $(XORG_BINS) $(XORG_FONTS) \
 	cp src/tools/pkg/repo/_src/twm/startx/background.jpg $(XORG_STAGE)/usr/share/xorg/background.jpg
 	touch $@
 
-src/tools/pkg/repo/_pkges/twm-1.0.1.spkg: $(BUILD_DIR)/pkg/xorg-stage.ready $(BUILD_DIR)/pkg/pkg-build
-	$(BUILD_DIR)/pkg/pkg-build twm 1.0.1 $(XORG_STAGE) $@ 'TinyX desktop with twm, X11 clients and fonts'
+TWM_PACKAGE := src/tools/pkg/repo/_pkges/twm-1.0.2.spkg
+XFCE_PACKAGE_REPO := $(BUILD_DIR)/xfce-packages/_pkges
+XFCE_TWM_PACKAGE := $(XFCE_PACKAGE_REPO)/$(notdir $(TWM_PACKAGE))
+$(TWM_PACKAGE) $(XFCE_TWM_PACKAGE): $(BUILD_DIR)/pkg/xorg-stage.ready $(BUILD_DIR)/pkg/pkg-build
+	mkdir -p $(@D)
+	$(BUILD_DIR)/pkg/pkg-build twm 1.0.2 $(XORG_STAGE) $@ 'TinyX desktop with twm, X11 clients and fonts'
 
 X11_CLIENT_PREFIX := $(BUILD_DIR)/x11/prefix
 X11_CLIENT_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin -fno-strict-aliasing \
@@ -1340,6 +1347,9 @@ XMMS_BUILD := $(BUILD_DIR)/xmms
 XMMS_STAGE := $(XMMS_BUILD)/stage
 XMMS_SOURCES := $(shell find $(XMMS_DIR) -type f)
 
+# The release includes these manuals. Avoid make's implicit makeinfo rule.
+$(filter %.info,$(XMMS_SOURCES)): ;
+
 $(XMMS_BUILD)/xmms: $(XMMS_SOURCES) $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
 		$(BUILD_DIR)/x11/.apps-ready $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
 	python3 $(XMMS_DIR)/opensillicon/build.py
@@ -1400,7 +1410,7 @@ xfce4-panel-smoke-package: $(XFCE_PANEL_BINARY) $(BUILD_DIR)/pkg/pkg-build
 	strip --strip-debug $(XFCE_PANEL_SMOKE_STAGE)/usr/bin/xfce4-panel
 	cp -R src/build/xfce4-panel/stage/usr/share/xfce4/panel $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4/
 	cp src/build/garcon/stage/usr/etc/xdg/menus/xfce-applications.menu $(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/menus/
-	cp src/user/tests/xfce-panel-default.xml $(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+	cp src/tools/builders/xfce-panel-default.xml $(XFCE_PANEL_SMOKE_STAGE)/usr/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
 	cp src/build/xfce4-panel/source/COPYING $(XFCE_PANEL_SMOKE_STAGE)/usr/share/xfce4-panel-smoke/
 	$(BUILD_DIR)/pkg/pkg-build xfce4-panel-smoke 4.20.0 $(XFCE_PANEL_SMOKE_STAGE) \
 		src/tools/pkg/repo/_pkges/xfce4-panel-smoke-4.20.0.spkg 'Static XFCE panel with builtin plugins guest check'
@@ -1420,6 +1430,12 @@ XFCE_SESSION_BINARY := $(BUILD_DIR)/xfce4-session/xfce4-session
 XFSETTINGS_BINARY := $(BUILD_DIR)/xfce4-settings/xfsettingsd
 XFDESKTOP_BINARY := $(BUILD_DIR)/xfdesktop/xfdesktop
 THUNAR_BINARY := $(BUILD_DIR)/thunar/Thunar
+.PHONY: xfce-packages
+xfce-packages: $(XFCE_SESSION_BINARY) $(XFSETTINGS_BINARY) $(XFDESKTOP_BINARY) $(THUNAR_BINARY) \
+		$(XFWM4_BINARY) $(XFCE_PANEL_BINARY) $(DBUS_READY) $(LIBC_ARCHIVE) \
+		$(BUILD_DIR)/pkg/pkg-build $(XFCE_TWM_PACKAGE)
+	python3 src/tools/builders/package_xfce.py
+
 .PHONY: libyaml iceauth xfce4-session xfce4-settings xfdesktop thunar xfce-session-smoke-package xfce-session-system-check
 libyaml: $(LIBYAML_READY)
 iceauth: $(ICEAUTH_BINARY)
@@ -1433,23 +1449,27 @@ $(ICEAUTH_BINARY): src/tools/builders/build_iceauth.sh $(BUILD_DIR)/x11/.apps-re
 	sh src/tools/builders/build_iceauth.sh
 $(XFCE_SESSION_BINARY): src/tools/builders/build_xfce4_session.sh $(LIBXFCE4UI_ARCHIVE) $(XFCE_WINDOWING_READY) $(ICEAUTH_BINARY) $(LIBC_ARCHIVE)
 	sh src/tools/builders/build_xfce4_session.sh
-$(XFSETTINGS_BINARY): src/tools/builders/build_xfce4_settings.sh $(LIBXFCE4UI_ARCHIVE) $(GARCON_ARCHIVE) $(EXO_ARCHIVE) $(LIBC_ARCHIVE)
+$(XFSETTINGS_BINARY): src/tools/builders/build_xfce4_settings.sh src/tools/builders/patches/xfce4-settings-numlock-without-xkb.patch \
+		src/tools/builders/patches/xfce4-settings-mouse-without-xinput.patch \
+		$(LIBXFCE4UI_ARCHIVE) $(GARCON_ARCHIVE) $(EXO_ARCHIVE) $(LIBC_ARCHIVE)
 	sh src/tools/builders/build_xfce4_settings.sh
-$(XFDESKTOP_BINARY): src/tools/builders/build_xfdesktop.sh src/tools/builders/patches/xfdesktop-backdrop-lifetime.patch $(LIBXFCE4UI_ARCHIVE) $(GARCON_ARCHIVE) $(EXO_ARCHIVE) $(XFCE_WINDOWING_READY) $(LIBYAML_READY) $(LIBC_ARCHIVE)
+$(XFDESKTOP_BINARY): src/tools/builders/build_xfdesktop.sh src/tools/builders/patches/xfdesktop-backdrop-lifetime.patch \
+		src/tools/builders/patches/xfdesktop-desktop-directory.patch src/tools/builders/patches/xfdesktop-optional-directory-monitors.patch \
+		$(LIBXFCE4UI_ARCHIVE) $(GARCON_ARCHIVE) $(EXO_ARCHIVE) $(XFCE_WINDOWING_READY) $(LIBYAML_READY) $(LIBC_ARCHIVE)
 	sh src/tools/builders/build_xfdesktop.sh
 $(THUNAR_BINARY): src/tools/builders/build_thunar.sh src/tools/builders/thunar_static.py src/tools/builders/patches/thunar-opensillicon-static.patch $(LIBXFCE4UI_ARCHIVE) $(EXO_ARCHIVE) $(LIBC_ARCHIVE)
 	sh src/tools/builders/build_thunar.sh
-xfce-session-smoke-package: $(XFCE_SESSION_BINARY) $(XFSETTINGS_BINARY) $(XFDESKTOP_BINARY) $(THUNAR_BINARY) $(BUILD_DIR)/pkg/pkg-build
-	python3 src/tools/builders/package_xfce_session.py
-xfce-session-system-check: xfce-ui-smoke-package xfwm4-smoke-package xfce4-panel-smoke-package xfce-session-smoke-package $(BUILD_DIR)/pkg/pkg-server
-	mkdir -p $(BUILD_DIR)/xfce-session-test-tls
+xfce-session-system-check: xfce-packages xfce-session-smoke-package $(BUILD_DIR)/pkg/pkg-server
+	mkdir -p $(BUILD_DIR)/xfce-session-test-tls $(BUILD_DIR)/xfce-session-system-check
 	openssl req -x509 -newkey rsa:2048 -nodes -days 2 \
 		-subj '/CN=10.15.3.2' -addext 'subjectAltName=IP:10.15.3.2' \
 		-keyout $(BUILD_DIR)/xfce-session-test-tls/server.key -out $(BUILD_DIR)/xfce-session-test-tls/ca.pem
 	PATH='$(CURDIR)/src/build/host-tools/bin':$$PATH \
-		$(MAKE) live-iso LIVE_ROOT_RESERVE_MIB=512 PKG_CA_CERT=$(BUILD_DIR)/xfce-session-test-tls/ca.pem
+		$(MAKE) iso root ROOT_IMAGE=$(BUILD_DIR)/xfce-session-system-check/installed-root.img \
+		ROOT_RESERVE_MIB=512 ROOT_INODES=2048 PKG_CA_CERT=$(BUILD_DIR)/xfce-session-test-tls/ca.pem
 	OVMF_CODE='$(OVMF_CODE)' QEMU='$(QEMU)' \
-		python3 src/user/tests/static-library-system-check.py --library xfce-session
+		python3 src/user/tests/static-library-system-check.py --library xfce-session \
+		--root-image $(BUILD_DIR)/xfce-session-system-check/installed-root.img
 
 XFDESKTOP_RENDER_CHECK := $(BUILD_DIR)/xfdesktop/xfdesktop-render-check.elf
 $(BUILD_DIR)/xfdesktop/xfdesktop-render-check.o: src/user/tests/xfdesktop-render-check.c $(XFDESKTOP_BINARY)
@@ -1462,4 +1482,11 @@ $(XFDESKTOP_RENDER_CHECK): $(BUILD_DIR)/xfdesktop/xfdesktop-render-check.o $(XFD
 		-L$(LIBC_BUILD_DIR) -Wl,--start-group src/build/xfdesktop/build/common/.libs/libxfdesktop.a \
 		$$(PKG_CONFIG_LIBDIR=$(abspath $(BUILD_DIR)/xfdesktop/pkgconfig) pkg-config --libs --static libxfce4windowing-0 libxfce4ui-2 libxfconf-0) \
 		$(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
-xfce-session-smoke-package: $(XFDESKTOP_RENDER_CHECK)
+XFCE_SESSION_CHECK_STAGE := $(BUILD_DIR)/xfce4-session/smoke-stage
+xfce-session-smoke-package: $(XFCE_UI_SMOKE) $(XFDESKTOP_RENDER_CHECK) $(BUILD_DIR)/pkg/pkg-build
+	rm -rf $(XFCE_SESSION_CHECK_STAGE)
+	mkdir -p $(XFCE_SESSION_CHECK_STAGE)/usr/bin $(XFCE_PACKAGE_REPO)
+	cp $(XFCE_UI_SMOKE) $(XFCE_SESSION_CHECK_STAGE)/usr/bin/xfce-ui-smoke
+	cp $(XFDESKTOP_RENDER_CHECK) $(XFCE_SESSION_CHECK_STAGE)/usr/bin/xfdesktop-render-check
+	$(BUILD_DIR)/pkg/pkg-build xfce-session-smoke 4.20.0 $(XFCE_SESSION_CHECK_STAGE) \
+		$(XFCE_PACKAGE_REPO)/xfce-session-smoke-4.20.0.spkg 'Native XFCE session guest check'

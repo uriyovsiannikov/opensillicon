@@ -1,0 +1,10 @@
+--- a/libxfce4ui/xfce-dialogs.c
++++ b/libxfce4ui/xfce-dialogs.c
+@@ -598,6 +598,7 @@
+   g_return_val_if_fail (primary_text != NULL || secondary_text != NULL, NULL);
+   g_return_val_if_fail (parent == NULL || GTK_IS_WINDOW (parent), NULL);
+ 
++  (void) libxfce4ui_get_resource (); /* Retain the resource constructor in static links. */
+ 
+   gxml = gtk_builder_new_from_resource ("/org/xfce/libxfce4ui/libxfce4ui-dialog-ui.ui");
+ 

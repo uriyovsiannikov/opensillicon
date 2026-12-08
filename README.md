@@ -36,6 +36,8 @@ make root      # build the root filesystem
 make run-gui   # graphical display
 ```
 
+For the native XFCE 4.20 desktop, see [Install and start XFCE](docs/xfce-porting.md#install-and-start-xfce).
+
 ## source map
 
 - `src/kernel/` - kernel, architecture code, drivers, filesystems, and networking.

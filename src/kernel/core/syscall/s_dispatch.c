@@ -66,6 +66,8 @@ static const struct syscall_route syscall_routes[] = {
 	/* Sockets and network configuration */
 	[SYSCALL_SOCKET] = { .bsp = syscall_net_bsp },
 	[SYSCALL_SOCKETPAIR] = { .bsp = syscall_net_bsp },
+	[SYSCALL_UNIX_SENDMSG] = { .bsp = syscall_net_bsp },
+	[SYSCALL_UNIX_RECVMSG] = { .bsp = syscall_net_bsp },
 	[SYSCALL_GETSOCKNAME] = { .bsp = syscall_net_bsp },
 	[SYSCALL_GETPEERNAME] = { .bsp = syscall_net_bsp },
 	[SYSCALL_SOCKET_KIND] = { .bsp = syscall_net_bsp },

@@ -110,11 +110,12 @@ ROOT_PAYLOAD = $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 # The live root is loaded into RAM, so keep its reserve smaller than the disk's.
 LIVE_ROOT_RESERVE_MIB ?= 128
 ROOT_RESERVE_MIB ?= 256
+ROOT_INODES ?= 1024
 $(sort $(ROOT_IMAGE) $(LIVE_ROOT_IMAGE)): $(ROOT_PAYLOAD) $(BUILD_DIR)/populate_root \
 		src/user/Makefile src/tools/packers/mksilliconfs.py | $(BUILD_DIR)
 	@set -eu; image_tmp=$$(mktemp '$@.tmp.XXXXXX'); \
 	trap 'rm -f "$$image_tmp"' EXIT HUP INT TERM; \
-	python3 src/tools/packers/mksilliconfs.py "$$image_tmp" --inodes 1024 \
+	python3 src/tools/packers/mksilliconfs.py "$$image_tmp" --inodes $(ROOT_INODES) \
 		--reserve-mib $(if $(filter $(LIVE_ROOT_IMAGE),$@),$(LIVE_ROOT_RESERVE_MIB),$(ROOT_RESERVE_MIB)) \
 		--size-from $(foreach file,$(ROOT_PAYLOAD),'$(file)'); \
 	$(BUILD_DIR)/populate_root "$$image_tmp" $(BUILD_DIR)/init.elf \

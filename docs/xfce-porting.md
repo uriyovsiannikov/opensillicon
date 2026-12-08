@@ -261,7 +261,7 @@ cross-compilation alone is not sufficient.
     guest interaction, reboot persistence, session teardown, and regression
     tests. Keep each verified subsystem in its own local commit.
 
-## Current status
+## Progress through the original milestones
 
 - Milestone 1: baseline command-line check now passes. `make -j2` passed as an
   up-to-date build. The first `make musl-system-check` run confirmed the
@@ -276,7 +276,7 @@ cross-compilation alone is not sufficient.
 - Milestone 2: initial plan drafted; source inspection of every XFCE 4.20.0
   component, exact dependency constraints, checksums and runtime requirements
   is still incomplete.
-- Milestones 3-19: not complete.
+- Milestones 3-19 were open at the start of this work. Later results follow below.
 - Process-group ownership is being split from scheduler execution contexts.
   `struct process_group` owns the PID/name, credentials, umask, descriptor
   table, working directory, address space and ELF image. Initial launch
@@ -1047,12 +1047,9 @@ After ICE/login fixes, the inspected failure screenshot at
 backdrop, panel, task buttons and settings-manager window. The settings
 manager is empty because its individual control panels are not yet shipped.
 
-The complete XFCE-SESSION_STATIC_OK gate has **not passed**. It additionally
-requires a visible Thunar window and real keyboard interaction. A second
-Thunar invocation currently fails with "The connection is closed": GLib's
-GApplication forwards stdin using SCM_RIGHTS, which the current native
-sendmsg adapter rejects. Native descriptor passing and enabling the matching
-D-Bus capability are the next required step; the full session is not done.
+That session run stopped at the second Thunar invocation. GLib's GApplication
+forwards stdin using SCM_RIGHTS, and the native sendmsg adapter at the time
+rejected that ancillary message with "The connection is closed".
 
 ### Backdrop callback lifetime regression
 
@@ -1068,3 +1065,109 @@ background each produce exactly one callback with the expected surface and
 error state. The live desktop also renders its JPEG backdrop without the
 previous crash. This does not claim SVG support or complete desktop icon,
 file monitoring or settings functionality.
+
+### Native descriptor passing and Thunar forwarding
+
+The guest passed SCM_RIGHTS_NATIVE_OK and MUSL_PASS with native UNIX stream
+descriptor passing. The probe covers shared file offsets, close-on-exec,
+truncation, peek, socket close and shutdown, pending connections, and cyclic
+references. D-Bus 1.16.0 now detects and advertises the corresponding transport
+capability.
+
+The combined smoke session passed XFCE-SESSION_STATIC_OK in QEMU. A second
+Thunar command opened a window through the running Thunar instance, the
+settings manager opened, and TinyX delivered a keyboard press to the GTK
+probe. The guest also passed XFDESKTOP_RENDER_OK for the upstream backdrop
+renderer.
+
+### Installable session
+
+The installed packages have opened Thunar, Settings and Appearance in QEMU
+through GLib's desktop-entry launcher. The guest rendered Tango file icons,
+the XFCE panel and the desktop backdrop. It passed the message-dialog check
+and accepted QMP keyboard and mouse input through TinyX. The native musl
+probe also verifies the statx fallback used by GIO to read directory entries.
+
+### Writable-disk and desktop interaction checks
+
+The QEMU guest passed `make -j4 xfce-session-system-check` after installing
+the packages through HTTPS on a writable SilliconFS disk. Thunar created,
+renamed, copied and deleted files through its UI. The Settings Manager,
+Appearance, Mouse and Touchpad, and Workspaces dialogs opened from their
+desktop entries. Ctrl+F2 and Ctrl+F1 switched workspaces and restored focus
+to the test window. Alt+F7 moved the window and Alt+F8 resized it.
+
+The probe verified that GTK applied Adwaita-dark and a 650 ms double-click
+interval and that xfwm4 applied three workspaces. Logout returned to the
+console, reaped the session processes and removed the temporary XDG runtime
+directory. Plain `startx` then opened twm and xterm. After a disk sync and
+guest reboot, a fresh XFCE session applied the saved values again
+(`XFCE_SESSION_PERSISTENCE_OK`).
+
+A separate run started XFCE from the default home, launched xterm from
+the Applications menu, minimized and restored it from the task list,
+switched workspaces with the pager and opened the clock's calendar.
+XMMS 1.2.11 displayed its player under xfwm4 and played a WAV file through
+the emulated Intel HDA device. The QEMU audio capture contained the
+expected 440 Hz stereo signal. The native `musl-check` and the live
+`musl-system-check` also passed. XMMS kept its separate GTK 1 stack.
+
+Mouse and Touchpad exposes the GTK drag and double-click settings on
+servers without XInput. xfsettingsd saves Num Lock state only when it
+initialized its XKB channel. TinyX provides core X11 input at the
+framebuffer resolution. Per-device controls, XKB keyboard settings and
+RandR display configuration still require server support. External
+directory changes require a refresh when GIO cannot watch the directory.
+
+GTK's static builder falls back to its registered types when GModule
+cannot open the executable. The core X11 cursor code provides the blank
+cursor used while typing in GTK entries. The session package supplies
+a PNG fallback for missing theme icons. xfdesktop can load the backdrop
+and file icons when it cannot start directory monitors.
+
+An earlier logout logged `BadWindow` from xfwm4. The caller remains
+unidentified. Subsequent traced and packaged runs reached both logout
+markers without a process fault. The session check now rejects process
+faults reported by the guest kernel.
+
+## Install and start XFCE
+
+Run `make -j4 xfce-packages` to build the XFCE 4.20.0 packages and the TinyX
+package with the session launcher. The archives are in
+`src/build/xfce-packages/_pkges/`. Use a guest root volume with at least
+512 MiB available for packages and session data. To create a test disk with
+room for the package files, run the following on the host.
+
+~~~sh
+make root ROOT_IMAGE=src/build/xfce-root.img ROOT_RESERVE_MIB=512 ROOT_INODES=2048
+~~~
+
+New root images place the console user's home at `/home/user`.
+
+From a repository serving the generated archives, run these commands in the guest.
+
+~~~sh
+doas /bin/pkg add twm
+doas /bin/pkg add xfce4-session
+doas /bin/pkg add xfwm4
+doas /bin/pkg add xfce4-panel
+doas /bin/pkg add xfce4-settings
+doas /bin/pkg add xfce4-input-settings
+doas /bin/pkg add xfce4-window-settings
+doas /bin/pkg add xfdesktop
+doas /bin/pkg add thunar
+doas /bin/pkg add xfce4-apps
+startx xfce
+~~~
+
+For an existing installation, upgrade `twm` to 1.0.2 or newer from the same
+repository. `startx` opens the TinyX and twm desktop. In XFCE, use **Log Out**
+from the Applications menu or run `xfce4-session-logout --logout` in a session
+terminal.
+
+`make xfce-session-system-check` builds the packages and installs them on
+a QEMU test disk. The test exercises `startx xfce`, the Thunar file dialogs,
+window controls and logout. It starts the twm session and reboots the guest
+to check that XFCE restores the saved theme, double-click interval and
+workspace count. Its serial log and screenshot are under
+`src/build/xfce-session-system-check/`.

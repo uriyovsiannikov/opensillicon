@@ -33,6 +33,13 @@ if [ ! -f "$source/configure" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+resource_patch="$root/src/tools/builders/patches/libxfce4ui-static-dialog-resource.patch"
+if patch -d "$source" -p1 --forward --dry-run < "$resource_patch" >/dev/null 2>&1; then
+	patch -d "$source" -p1 < "$resource_patch"
+else
+	patch -d "$source" -p1 --reverse --dry-run < "$resource_patch" >/dev/null
+fi
+
 host_cc=${CC:-gcc}
 gcc_include=$($host_cc -print-file-name=include)
 build_triplet=$(sh "$source/config.guess")

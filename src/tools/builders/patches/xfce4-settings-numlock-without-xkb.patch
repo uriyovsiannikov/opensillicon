@@ -1,0 +1,14 @@
+--- a/xfsettingsd/keyboards.c
++++ b/xfsettingsd/keyboards.c
+@@ -160,8 +160,9 @@ xfce_keyboards_helper_finalize (GObject *object)
+ {
+     XfceKeyboardsHelper *helper = XFCE_KEYBOARDS_HELPER (object);
+ 
+-    /* Save the numlock state */
+-    xfce_keyboards_helper_save_numlock_state (helper->channel);
++    /* Only the XKB initialization path opens the keyboard channel. */
++    if (helper->channel != NULL)
++        xfce_keyboards_helper_save_numlock_state (helper->channel);
+ 
+     (*G_OBJECT_CLASS (xfce_keyboards_helper_parent_class)->finalize) (object);
+ }

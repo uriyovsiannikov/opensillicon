@@ -315,6 +315,12 @@ static int files_check(void)
  CHECK(dir);
  CHECK(fcntl(dirfd(dir),F_GETFD)&FD_CLOEXEC);
  CHECK(fstatat(dirfd(dir),"data",&st,0)==0 && st.st_size==sizeof payload);
+ struct statx extended={0};
+ CHECK(statx(dirfd(dir),"data",AT_NO_AUTOMOUNT|AT_SYMLINK_NOFOLLOW,
+     STATX_BASIC_STATS|STATX_BTIME,&extended)==0);
+ CHECK((extended.stx_mask&STATX_BASIC_STATS)==STATX_BASIC_STATS &&
+     extended.stx_ino==st.st_ino && extended.stx_mode==st.st_mode &&
+     extended.stx_size==sizeof payload);
  int found=0;
  struct dirent *entry;
  errno=0;
@@ -2047,6 +2053,173 @@ static int rename_check(void)
  return 0;
 }
 
+static ssize_t rights_send(int socket,const int *fds,size_t count,const void *bytes,size_t length)
+{
+ union { struct cmsghdr align; unsigned char bytes[CMSG_SPACE(OS_UNIX_RIGHTS_MAX*sizeof(int))]; } control={0};
+ struct iovec vector={(void *)bytes,length};
+ struct msghdr message={.msg_iov=&vector,.msg_iovlen=1};
+ if(count) {
+  message.msg_control=control.bytes; message.msg_controllen=CMSG_SPACE(count*sizeof(int));
+  struct cmsghdr *header=CMSG_FIRSTHDR(&message);
+  header->cmsg_len=CMSG_LEN(count*sizeof(int)); header->cmsg_level=SOL_SOCKET; header->cmsg_type=SCM_RIGHTS;
+  memcpy(CMSG_DATA(header),fds,count*sizeof(int));
+ }
+ return sendmsg(socket,&message,MSG_NOSIGNAL);
+}
+static ssize_t rights_receive(int socket,int *fds,size_t capacity,size_t *count,int *truncated,void *bytes,size_t length,int flags)
+{
+ union { struct cmsghdr align; unsigned char bytes[CMSG_SPACE(OS_UNIX_RIGHTS_MAX*sizeof(int))]; } control={0};
+ struct iovec vector={bytes,length};
+ struct msghdr message={.msg_iov=&vector,.msg_iovlen=1};
+ if(capacity) { message.msg_control=control.bytes; message.msg_controllen=CMSG_LEN(capacity*sizeof(int)); }
+ *count=0; *truncated=0;
+ ssize_t result=recvmsg(socket,&message,flags);
+ if(result>=0) {
+  *truncated=!!(message.msg_flags&MSG_CTRUNC);
+  struct cmsghdr *header=CMSG_FIRSTHDR(&message);
+  if(header) {
+   if(header->cmsg_level!=SOL_SOCKET || header->cmsg_type!=SCM_RIGHTS || header->cmsg_len<CMSG_LEN(0)) return -99;
+   *count=(header->cmsg_len-CMSG_LEN(0))/sizeof(int);
+   if(*count>capacity) return -98;
+   memcpy(fds,CMSG_DATA(header),*count*sizeof(int));
+  }
+ }
+ return result;
+}
+static int rights_check(void)
+{
+ int sockets[2],file=open("/tmp/native-rights-file",O_CREAT|O_TRUNC|O_RDWR,0600);
+ CHECK(file>=0 && write(file,"abcdef",6)==6 && lseek(file,0,SEEK_SET)==0);
+ CHECK(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+ pid_t child=fork(); CHECK(child>=0);
+ if(!child) {
+  close(sockets[0]); close(file);
+  int fd=-1,truncated; size_t count; char byte;
+  if(rights_receive(sockets[1],&fd,1,&count,&truncated,&byte,1,MSG_CMSG_CLOEXEC)!=1 || count!=1 || truncated || byte!='R') _exit(80);
+  char text[3]={0};
+  if(!(fcntl(fd,F_GETFD)&FD_CLOEXEC) || read(fd,text,2)!=2 || strcmp(text,"ab") || write(fd,"XY",2)!=2) _exit(81);
+  if(write(sockets[1],"K",1)!=1) _exit(82);
+  close(fd); close(sockets[1]); _exit(0);
+ }
+ CHECK(close(sockets[1])==0 && rights_send(sockets[0],&file,1,"R",1)==1);
+ char byte; CHECK(read(sockets[0],&byte,1)==1 && byte=='K' && lseek(file,0,SEEK_CUR)==4);
+ int status; CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0);
+ CHECK(lseek(file,0,SEEK_SET)==0); char text[7]={0}; CHECK(read(file,text,6)==6 && !strcmp(text,"abXYef"));
+ CHECK(close(sockets[0])==0);
+ /* Prefix bytes do not acquire the following ancillary batch. Peeks install
+  * distinct descriptors while preserving the original queue references. */
+ CHECK(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0 && write(sockets[0],"pre",3)==3);
+ CHECK(rights_send(sockets[0],&file,1,"R",1)==1 && close(file)==0);
+ int fds[OS_UNIX_RIGHTS_MAX],truncated; size_t count;
+ memset(text,0,sizeof text);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,text,6,0)==3 && !count && !truncated && !strcmp(text,"pre"));
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,MSG_PEEK|MSG_CMSG_CLOEXEC)==1 && count==1 && !truncated);
+ int first=fds[0]; CHECK(fcntl(first,F_GETFD)&FD_CLOEXEC);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,MSG_PEEK)==1 && count==1 && !truncated && fds[0]!=first);
+ CHECK(close(first)==0 && close(fds[0])==0);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,0)==1 && count==1 && !truncated && !(fcntl(fds[0],F_GETFD)&FD_CLOEXEC));
+ CHECK(close(fds[0])==0 && close(sockets[0])==0 && close(sockets[1])==0);
+ /* Truncation, scalar reads, receiver close and shutdown all release queued
+  * write ends. EOF on the independent pipe detects retained references. */
+ for(unsigned mode=0;mode<4;mode++) {
+  int pipe_fds[2]; CHECK(pipe2(pipe_fds,O_NONBLOCK)==0 && socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+  CHECK(rights_send(sockets[0],&pipe_fds[1],1,"R",1)==1 && close(pipe_fds[1])==0);
+  if(mode==0) CHECK(rights_receive(sockets[1],fds,0,&count,&truncated,&byte,1,0)==1 && !count && truncated);
+  if(mode==1) CHECK(read(sockets[1],&byte,1)==1);
+  if(mode==2) CHECK(close(sockets[1])==0);
+  if(mode==3) CHECK(shutdown(sockets[1],SHUT_RD)==0);
+  CHECK(read(pipe_fds[0],&byte,1)==0 && close(pipe_fds[0])==0);
+  CHECK(close(sockets[0])==0);
+  if(mode!=2) CHECK(close(sockets[1])==0);
+ }
+ int pipes[2][2]; CHECK(pipe2(pipes[0],O_NONBLOCK)==0 && pipe2(pipes[1],O_NONBLOCK)==0 && socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+ int writers[]={pipes[0][1],pipes[1][1]};
+ CHECK(rights_send(sockets[0],writers,2,"R",1)==1 && close(writers[0])==0 && close(writers[1])==0);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,0)==1 && count==1 && truncated);
+ CHECK(read(pipes[1][0],&byte,1)==0 && read(pipes[0][0],&byte,1)==-1 && errno==EAGAIN);
+ CHECK(close(fds[0])==0 && read(pipes[0][0],&byte,1)==0);
+ CHECK(close(pipes[0][0])==0 && close(pipes[1][0])==0 && close(sockets[0])==0 && close(sockets[1])==0);
+ /* Failure before receive commits leaves both stream data and rights intact. */
+ CHECK(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK,0,sockets)==0);
+ file=open("/tmp/native-rights-file",O_RDWR); CHECK(file>=0);
+ int invalid[]={file,-1};
+ CHECK(rights_send(sockets[0],invalid,2,"R",1)==-1 && errno==EBADF);
+ CHECK(read(sockets[1],&byte,1)==-1 && errno==EAGAIN);
+ CHECK(rights_send(sockets[0],&file,1,"R",1)==1);
+ struct os_iovec vector={(uintptr_t)&byte,1}; int32_t received;
+ struct os_unix_message native={.vectors=(uintptr_t)&vector,.vector_count=1,.descriptors=1,.descriptor_count=1};
+ CHECK(__os_raw(SYSCALL_UNIX_RECVMSG,sockets[1],(long)&native,0,0,0,0)==-EFAULT);
+ native.descriptors=(uintptr_t)&received; vector.base=1;
+ CHECK(__os_raw(SYSCALL_UNIX_RECVMSG,sockets[1],(long)&native,0,0,0,0)==-EFAULT);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,0)==1 && count==1 && !truncated);
+ CHECK(close(fds[0])==0 && close(file)==0 && close(sockets[0])==0 && close(sockets[1])==0);
+ /* Descriptor exhaustion truncates control without retaining speculative
+  * peek references. A later receive still obtains the original capability. */
+ for(unsigned peek=0;peek<2;peek++) {
+  int pipe_fds[2],held[64]; size_t held_count=0;
+  CHECK(pipe2(pipe_fds,O_NONBLOCK)==0 && socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+  CHECK(rights_send(sockets[0],&pipe_fds[1],1,"R",1)==1 && close(pipe_fds[1])==0);
+  while(held_count<64) { int fd=dup(pipe_fds[0]); if(fd<0) break; held[held_count++]=fd; }
+  CHECK(held_count>0 && held_count<64 && errno==EMFILE);
+  CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,peek ? MSG_PEEK : 0)==1 && !count && truncated);
+  CHECK(close(held[--held_count])==0);
+  if(peek) {
+   CHECK(read(pipe_fds[0],&byte,1)==-1 && errno==EAGAIN);
+   CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,MSG_CMSG_CLOEXEC)==1 && count==1 && !truncated);
+   CHECK(close(fds[0])==0);
+  }
+  CHECK(read(pipe_fds[0],&byte,1)==0);
+  while(held_count) CHECK(close(held[--held_count])==0);
+  CHECK(close(pipe_fds[0])==0 && close(sockets[0])==0 && close(sockets[1])==0);
+ }
+ /* Ancillary metadata participates in write backpressure and readiness. */
+ CHECK(socketpair(AF_UNIX,SOCK_STREAM|SOCK_NONBLOCK,0,sockets)==0);
+ file=open("/tmp/native-rights-file",O_RDWR); CHECK(file>=0);
+ for(unsigned i=0;i<16;i++) CHECK(rights_send(sockets[0],&file,1,"R",1)==1);
+ CHECK(rights_send(sockets[0],&file,1,"R",1)==-1 && errno==EAGAIN);
+ struct pollfd writable={.fd=sockets[0],.events=POLLOUT}; CHECK(poll(&writable,1,0)==0);
+ for(unsigned i=0;i<16;i++) CHECK(read(sockets[1],&byte,1)==1);
+ CHECK(poll(&writable,1,0)==1 && (writable.revents&POLLOUT));
+ CHECK(close(file)==0 && close(sockets[0])==0 && close(sockets[1])==0);
+ /* Connections can carry rights before accept creates a receiver descriptor.
+  * Listener close must discard those queued rights as well. */
+ for(unsigned accept_it=0;accept_it<2;accept_it++) {
+  int pipe_fds[2]; CHECK(pipe2(pipe_fds,O_NONBLOCK)==0);
+  struct sockaddr_un address={.sun_family=AF_UNIX}; strcpy(address.sun_path,"/tmp/scm-rights-pending");
+  unlink(address.sun_path);
+  int listener=socket(AF_UNIX,SOCK_STREAM,0),client=socket(AF_UNIX,SOCK_STREAM,0);
+  CHECK(listener>=0 && client>=0 && bind(listener,(void *)&address,sizeof address)==0 && listen(listener,4)==0);
+  CHECK(connect(client,(void *)&address,sizeof address)==0 && rights_send(client,&pipe_fds[1],1,"R",1)==1);
+  CHECK(close(pipe_fds[1])==0 && close(client)==0);
+  if(accept_it) {
+   int server=accept(listener,NULL,NULL); CHECK(server>=0);
+   CHECK(rights_receive(server,fds,1,&count,&truncated,&byte,1,0)==1 && count==1 && !truncated);
+   CHECK(write(fds[0],"P",1)==1 && read(pipe_fds[0],&byte,1)==1 && byte=='P');
+   CHECK(close(fds[0])==0 && close(server)==0);
+  }
+  CHECK(close(listener)==0 && read(pipe_fds[0],&byte,1)==0 && close(pipe_fds[0])==0);
+  CHECK(unlink(address.sun_path)==0);
+ }
+ /* Cycles entirely inside ancillary queues have no external owner. Repeating
+  * beyond the socket pool size catches leaks in self and mutual cycles. */
+ for(unsigned round=0;round<256;round++) {
+  CHECK(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0);
+  if(round&1) {
+   CHECK(rights_send(sockets[0],&sockets[0],1,"A",1)==1);
+   CHECK(rights_send(sockets[1],&sockets[1],1,"B",1)==1);
+  } else CHECK(rights_send(sockets[0],&sockets[1],1,"S",1)==1);
+  CHECK(close(sockets[0])==0 && close(sockets[1])==0);
+ }
+ /* A reachable queued socket remains usable after the sender closes it. */
+ int other[2]; CHECK(socketpair(AF_UNIX,SOCK_STREAM,0,sockets)==0 && socketpair(AF_UNIX,SOCK_STREAM,0,other)==0);
+ CHECK(rights_send(sockets[0],&other[0],1,"R",1)==1 && close(other[0])==0 && close(sockets[0])==0);
+ CHECK(rights_receive(sockets[1],fds,1,&count,&truncated,&byte,1,0)==1 && count==1 && !truncated);
+ CHECK(write(fds[0],"U",1)==1 && read(other[1],&byte,1)==1 && byte=='U');
+ CHECK(close(fds[0])==0 && close(other[1])==0 && close(sockets[1])==0);
+ puts("SCM_RIGHTS_NATIVE_OK");
+ return 0;
+}
+
 static int unix_socket_capacity_check(void)
 {
  for(unsigned round=0;round<2;round++) {
@@ -2192,6 +2365,8 @@ int main(int argc, char **argv)
  if(clear_tid_result) return clear_tid_result;
  int spawn_result=spawn_check();
  if(spawn_result) return spawn_result;
+ int rights_result=rights_check();
+ if(rights_result) return rights_result;
  int socket_capacity_result=unix_socket_capacity_check();
  if(socket_capacity_result) return socket_capacity_result;
  int pthread_result=pthread_check();

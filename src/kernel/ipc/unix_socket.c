@@ -15,8 +15,18 @@
 /* X11, the session bus and ICE each consume endpoints for every client. */
 #define UNIX_SOCKET_LIMIT 128U
 #define UNIX_SOCKET_BACKLOG 8U
+#define UNIX_RIGHTS_QUEUE_LIMIT 16U
+
+struct unix_rights {
+ struct unix_rights *next;
+ size_t offset, count;
+ struct fd_object *objects[OS_UNIX_RIGHTS_MAX];
+};
 
 struct unix_socket_state {
+ struct fd_object *object;
+ struct unix_rights *rights, *rights_tail;
+ size_t rights_count;
 	bool used;
 	bool closed;
 	bool listener;
@@ -48,6 +58,8 @@ struct unix_socket_state {
 
 static struct unix_socket_state sockets[UNIX_SOCKET_LIMIT];
 static const struct fd_operations socket_operations;
+static size_t rights_record_count;
+static unsigned int collector_state;
 static struct spinlock socket_lock = SPINLOCK_INITIALIZER;
 
 static uint64_t
@@ -60,6 +72,33 @@ static void
 state_guard_leave(uint64_t flags)
 {
 	spinlock_unlock_irqrestore(&socket_lock, flags);
+}
+
+static struct unix_rights *
+rights_detach(struct unix_socket_state *state)
+{
+ struct unix_rights *records = state->rights;
+ state->rights = state->rights_tail = NULL;
+ rights_record_count -= state->rights_count;
+ state->rights_count = 0;
+ return records;
+}
+
+static void
+rights_release(struct unix_rights *records)
+{
+ while (records != NULL) {
+  struct unix_rights *next = records->next;
+  for (size_t i = 0; i < records->count; i++) {
+   struct fd_object *object = records->objects[i];
+   if (object != NULL) {
+    __atomic_sub_fetch(&object->inflight_references, 1, __ATOMIC_RELAXED);
+    fd_object_put(object);
+   }
+  }
+  (void)kheap_free(records);
+  records = next;
+ }
 }
 
 static struct unix_socket_state *
@@ -108,98 +147,174 @@ socket_state(const struct fd_object *object)
 }
 
 static int
-socket_read(void *context, uint64_t offset, void *buffer, size_t length,
-	size_t *read_length)
+socket_receive(struct unix_socket_state *state, void *buffer, size_t length,
+ struct fd_table *table, int32_t *descriptors, size_t capacity,
+ uint32_t options, size_t *received, size_t *count, bool *truncated)
 {
-	struct unix_socket_state *state = context;
-	uint64_t flags;
-	(void)offset;
-	if (read_length == NULL || (buffer == NULL && length != 0))
-		return -EINVAL;
-	*read_length = 0;
-	if (length == 0)
-		return 0;
-	flags = state_guard_enter();
-	if (state->listener) {
-		state_guard_leave(flags);
-		return -EOPNOTSUPP;
-	}
-	if (state->read_shutdown) {
-		state_guard_leave(flags);
-		return 0;
-	}
-	if (state->peer == NULL) {
-		state_guard_leave(flags);
-		return -ENOTCONN;
-	}
-	if (state->count == 0) {
-		int result = state->peer->closed || state->peer->write_shutdown ?
-		    0 : -EAGAIN;
-		state_guard_leave(flags);
-		return result;
-	}
-	size_t amount = state->count < length ? state->count : length;
-	size_t first = UNIX_SOCKET_BUFFER_SIZE - state->head;
-	if (first > amount) first = amount;
-	memcpy(buffer, state->bytes + state->head, first);
-	memcpy((uint8_t *)buffer + first, state->bytes, amount - first);
-	state->head = (state->head + amount) % UNIX_SOCKET_BUFFER_SIZE;
-	state->count -= amount;
-	*read_length = amount;
-	if (state->peer != NULL)
-		process_wake_channel(&state->peer->write_wait);
-	fd_readiness_wake();
-	state_guard_leave(flags);
-	return 0;
+ struct unix_rights *record = NULL;
+ struct fd_object *failed_installs[OS_UNIX_RIGHTS_MAX]; size_t failed_count = 0;
+ *received = *count = 0;
+ *truncated = false;
+ if (length == 0) return 0;
+ uint64_t guard = state_guard_enter();
+ int error = 0;
+ if (state->listener) error = -EOPNOTSUPP;
+ else if (state->read_shutdown) { state_guard_leave(guard); return 0; }
+ else if (state->peer == NULL) error = -ENOTCONN;
+ else if (state->count == 0) {
+  error = state->peer->closed || state->peer->write_shutdown ? 0 : -EAGAIN;
+  state_guard_leave(guard); return error;
+ }
+ if (error != 0) { state_guard_leave(guard); return error; }
+ size_t amount = state->count < length ? state->count : length;
+ /* Stop at an ancillary boundary, so each receive delivers one FD batch
+  * with the first byte it accompanies, never with preceding stream data. */
+ if (state->rights != NULL) {
+  if (state->rights->offset != 0) {
+   if (amount > state->rights->offset) amount = state->rights->offset;
+  } else {
+   record = state->rights;
+   if (record->next != NULL && amount > record->next->offset)
+    amount = record->next->offset;
+  }
+ }
+ size_t first = UNIX_SOCKET_BUFFER_SIZE - state->head;
+ if (first > amount) first = amount;
+ memcpy(buffer, state->bytes + state->head, first);
+ memcpy((uint8_t *)buffer + first, state->bytes, amount - first);
+ bool peek = (options & OS_UNIX_MSG_PEEK) != 0;
+ if (record != NULL) {
+  bool full = false;
+  for (size_t i = 0; i < record->count; i++) {
+   struct fd_object *file = record->objects[i];
+   int fd = -EMFILE;
+   if (table != NULL && *count < capacity && !full) {
+    /* Keep queue ownership until after unlock. The installed reference is
+     * separate, so another thread can close the new FD immediately without
+     * freeing the object while this receive still updates its metadata. */
+    fd_object_get(file);
+    fd = fd_install_flags(table, file,
+     options & OS_UNIX_MSG_CLOEXEC ? OS_FD_CLOEXEC : 0);
+    if (fd < 0) failed_installs[failed_count++] = file;
+    if (fd < 0) full = true;
+   }
+   if (fd >= 0) {
+    descriptors[(*count)++] = fd;
+   } else *truncated = true;
+  }
+ }
+ if (!peek) {
+  state->head = (state->head + amount) % UNIX_SOCKET_BUFFER_SIZE;
+  state->count -= amount;
+  if (record != NULL) {
+   state->rights = record->next;
+   record->next = NULL;
+   if (state->rights == NULL) state->rights_tail = NULL;
+   state->rights_count--;
+   rights_record_count--;
+  }
+  for (struct unix_rights *next = state->rights; next != NULL; next = next->next)
+   next->offset -= amount;
+  process_wake_channel(&state->peer->write_wait);
+  fd_readiness_wake();
+ }
+ *received = amount;
+ state_guard_leave(guard);
+ if (!peek) rights_release(record);
+ for (size_t i = 0; i < failed_count; i++) fd_object_put(failed_installs[i]);
+ return 0;
+}
+
+static int
+socket_read(void *context, uint64_t offset, void *buffer, size_t length,
+ size_t *read_length)
+{
+ (void)offset;
+ if (read_length == NULL || (buffer == NULL && length != 0)) return -EINVAL;
+ size_t count; bool truncated;
+ return socket_receive(context, buffer, length, NULL, NULL, 0, 0,
+  read_length, &count, &truncated);
+}
+
+static int
+socket_send(struct unix_socket_state *state, const void *buffer, size_t length,
+ struct fd_object **rights, size_t count, size_t *written)
+{
+ *written = 0;
+ if (length == 0) return 0;
+ if (count > OS_UNIX_RIGHTS_MAX) return -EMSGSIZE;
+ struct unix_rights *record = count ? kheap_alloc(sizeof(*record)) : NULL;
+ if (count && record == NULL) return -ENOMEM;
+ if (record != NULL) *record = (struct unix_rights){ .count = count };
+ uint64_t guard = state_guard_enter();
+ int error = 0;
+ struct unix_socket_state *peer = state->peer;
+ if (state->listener) error = -EOPNOTSUPP;
+ else if (peer == NULL) error = state->connected ? -EPIPE : -ENOTCONN;
+ else if (state->write_shutdown || peer->closed || peer->read_shutdown) error = -EPIPE;
+ size_t capacity = peer != NULL && state->send_capacity < peer->receive_capacity ?
+  state->send_capacity : peer != NULL ? peer->receive_capacity : 0;
+ if (!error && (peer->count >= capacity || peer->rights_count >= UNIX_RIGHTS_QUEUE_LIMIT)) error = -EAGAIN;
+ if (error != 0) {
+  state_guard_leave(guard);
+  if (record) (void)kheap_free(record);
+  return error;
+ }
+ size_t amount = capacity - peer->count;
+ if (amount > length) amount = length;
+ size_t tail = (peer->head + peer->count) % UNIX_SOCKET_BUFFER_SIZE;
+ size_t first = UNIX_SOCKET_BUFFER_SIZE - tail;
+ if (first > amount) first = amount;
+ memcpy(peer->bytes + tail, buffer, first);
+ memcpy(peer->bytes, (const uint8_t *)buffer + first, amount - first);
+ if (record != NULL) {
+  record->offset = peer->count;
+  for (size_t i = 0; i < count; i++) {
+   record->objects[i] = rights[i];
+   __atomic_add_fetch(&rights[i]->inflight_references, 1, __ATOMIC_RELAXED);
+   rights[i] = NULL;
+  }
+  if (peer->rights_tail) peer->rights_tail->next = record;
+  else peer->rights = record;
+  peer->rights_tail = record;
+  peer->rights_count++;
+  rights_record_count++;
+ }
+ peer->count += amount;
+ *written = amount;
+ process_wake_channel(&peer->read_wait);
+ fd_readiness_wake();
+ state_guard_leave(guard);
+ return 0;
 }
 
 static int
 socket_write(void *context, uint64_t offset, const void *buffer,
-	size_t length, size_t *write_length)
+ size_t length, size_t *written)
 {
-	struct unix_socket_state *state = context;
-	uint64_t flags;
-	(void)offset;
-	if (write_length == NULL || (buffer == NULL && length != 0))
-		return -EINVAL;
-	*write_length = 0;
-	if (length == 0)
-		return 0;
-	flags = state_guard_enter();
-	if (state->listener) {
-		state_guard_leave(flags);
-		return -EOPNOTSUPP;
-	}
-	if (state->peer == NULL) {
-		state_guard_leave(flags);
-		return state->connected ? -EPIPE : -ENOTCONN;
-	}
-	if (state->write_shutdown || state->peer->closed ||
-	    state->peer->read_shutdown) {
-		state_guard_leave(flags);
-		return -EPIPE;
-	}
-	struct unix_socket_state *peer = state->peer;
-	size_t capacity = state->send_capacity < peer->receive_capacity ?
-	    state->send_capacity : peer->receive_capacity;
-	if (peer->count >= capacity) {
-		state_guard_leave(flags);
-		return -EAGAIN;
-	}
-	size_t amount = capacity - peer->count;
-	if (amount > length)
-		amount = length;
-	size_t tail = (peer->head + peer->count) % UNIX_SOCKET_BUFFER_SIZE;
-	size_t first = UNIX_SOCKET_BUFFER_SIZE - tail;
-	if (first > amount) first = amount;
-	memcpy(peer->bytes + tail, buffer, first);
-	memcpy(peer->bytes, (const uint8_t *)buffer + first, amount - first);
-	peer->count += amount;
-	*write_length = amount;
-	process_wake_channel(&peer->read_wait);
-	fd_readiness_wake();
-	state_guard_leave(flags);
-	return 0;
+ (void)offset;
+ if (written == NULL || (buffer == NULL && length != 0)) return -EINVAL;
+ return socket_send(context, buffer, length, NULL, 0, written);
+}
+
+int
+unix_socket_send_message(struct fd_object *object, const void *buffer,
+ size_t length, struct fd_object **rights, size_t count, size_t *written)
+{
+ struct unix_socket_state *state = socket_state(object);
+ if (state == NULL) return -ENOTSOCK;
+ return socket_send(state, buffer, length, rights, count, written);
+}
+
+int
+unix_socket_receive_message(struct fd_object *object, void *buffer,
+ size_t length, struct fd_table *table, int32_t *descriptors, size_t capacity,
+ uint32_t options, size_t *received, size_t *count, bool *truncated)
+{
+ struct unix_socket_state *state = socket_state(object);
+ if (state == NULL) return -ENOTSOCK;
+ return socket_receive(state, buffer, length, table, descriptors, capacity,
+  options, received, count, truncated);
 }
 
 static uint32_t
@@ -230,7 +345,8 @@ socket_poll(void *context, uint32_t events)
 			    state->peer->receive_capacity ? state->send_capacity :
 			    state->peer->receive_capacity;
 			if (state->write_shutdown || state->peer->read_shutdown ||
-			    state->peer->count < capacity)
+			    (state->peer->count < capacity &&
+			    state->peer->rights_count < UNIX_RIGHTS_QUEUE_LIMIT))
 				ready |= FD_POLL_WRITE;
 		}
 		if ((events & FD_POLL_ERROR) != 0 &&
@@ -250,6 +366,8 @@ socket_close(void *context)
 		return;
 	uint64_t flags = state_guard_enter();
 	state->closed = true;
+	state->object = NULL;
+	struct unix_rights *discard = rights_detach(state);
 	state->bound = false;
 	struct vnode *bound_node = state->bound_node;
 	state->bound_node = NULL;
@@ -263,19 +381,27 @@ socket_close(void *context)
 		    (state->pending_head + i) % UNIX_SOCKET_BACKLOG];
 		if (pending != NULL) {
 			pending->closed = true;
+			struct unix_rights *records = rights_detach(pending);
+			if (records != NULL) {
+			 struct unix_rights *last = records;
+			 while (last->next) last = last->next;
+			 last->next = discard; discard = records;
+			}
 			socket_release_if_closed(pending);
 		}
 	}
 	socket_release_if_closed(state);
 	state_guard_leave(flags);
 	vnode_put(bound_node);
+	rights_release(discard);
 }
 
 static const struct fd_operations socket_operations = {
 	.read = socket_read,
 	.write = socket_write,
 	.poll = socket_poll,
-	.close = socket_close
+	.close = socket_close,
+	.collect = unix_socket_collect_inflight
 };
 
 int
@@ -304,6 +430,7 @@ unix_socket_create(struct fd_table *table)
 		return -ENOMEM;
 	}
 	object->status_flags = 2;
+	flags = state_guard_enter(); state->object = object; state_guard_leave(flags);
 	int descriptor = fd_install(table, object);
 	if (descriptor < 0)
 		fd_object_put(object);
@@ -590,6 +717,7 @@ unix_socket_accept(struct fd_table *table, struct fd_object *object)
 	}
 	/* Nothing after this ownership transfer can fail. */
 	accepted->context = state;
+	state->object = accepted;
 	listener->pending[listener->pending_head] = NULL;
 	listener->pending_head = (listener->pending_head + 1) %
 	    UNIX_SOCKET_BACKLOG;
@@ -612,7 +740,9 @@ unix_socket_shutdown(struct fd_object *object, uint64_t how)
 		state_guard_leave(flags);
 		return -ENOTCONN;
 	}
+	struct unix_rights *discard = NULL;
 	if (how == OS_SHUT_RD || how == OS_SHUT_RDWR) {
+		discard = rights_detach(state);
 		state->read_shutdown = true;
 		state->head = 0;
 		state->count = 0;
@@ -626,6 +756,7 @@ unix_socket_shutdown(struct fd_object *object, uint64_t how)
 	}
 	fd_readiness_wake();
 	state_guard_leave(flags);
+	rights_release(discard);
 	return 0;
 }
 
@@ -726,4 +857,65 @@ unix_socket_wait_channel(struct fd_object *object, bool reading)
 	if (state == NULL)
 		return NULL;
 	return reading ? (void *)&state->read_wait : (void *)&state->write_wait;
+}
+
+/* Queued descriptors can contain UNIX sockets, including cycles. Treat every
+ * reference not owned by an ancillary queue as a root, then mark the queued
+ * descriptor graph. Detach unreachable queues before releasing references,
+ * so destructors never run under socket_lock. A pending request bit prevents
+ * losing a concurrent final external close while a collection is running. */
+void
+unix_socket_collect_inflight(void)
+{
+ unsigned int old = __atomic_load_n(&collector_state, __ATOMIC_ACQUIRE);
+ for (;;) {
+  unsigned int next = old & 1U ? old | 2U : 1U;
+  if (__atomic_compare_exchange_n(&collector_state, &old, next, false,
+      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+   if (old & 1U) return;
+   break;
+  }
+ }
+ for (;;) {
+  bool marked[UNIX_SOCKET_LIMIT] = {false};
+  struct unix_rights *discard = NULL;
+  uint64_t guard = state_guard_enter();
+  if (rights_record_count != 0) {
+   for (size_t i = 0; i < UNIX_SOCKET_LIMIT; i++) {
+    struct unix_socket_state *state = &sockets[i];
+    if (!state->used || state->closed) continue;
+    struct fd_object *object = state->object;
+    marked[i] = object == NULL ||
+     __atomic_load_n(&object->references, __ATOMIC_ACQUIRE) >
+     __atomic_load_n(&object->inflight_references, __ATOMIC_RELAXED);
+   }
+   bool changed;
+   do {
+    changed = false;
+    for (size_t i = 0; i < UNIX_SOCKET_LIMIT; i++) {
+     if (!marked[i]) continue;
+     for (struct unix_rights *r = sockets[i].rights; r; r = r->next) {
+      for (size_t j = 0; j < r->count; j++) {
+       struct unix_socket_state *target = socket_state(r->objects[j]);
+       if (target != NULL && !marked[target - sockets]) {
+        marked[target - sockets] = true; changed = true;
+       }
+      }
+     }
+    }
+   } while (changed);
+   for (size_t i = 0; i < UNIX_SOCKET_LIMIT; i++) {
+    if (sockets[i].used && !marked[i] && sockets[i].rights != NULL) {
+     discard = rights_detach(&sockets[i]);
+     break;
+    }
+   }
+  }
+  state_guard_leave(guard);
+  if (discard != NULL) { rights_release(discard); continue; }
+  old = 1U;
+  if (__atomic_compare_exchange_n(&collector_state, &old, 0U, false,
+      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+  __atomic_fetch_and(&collector_state, ~2U, __ATOMIC_ACQ_REL);
+ }
 }

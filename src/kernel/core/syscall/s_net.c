@@ -8,6 +8,110 @@
 #include "kernel/udp_socket.h"
 #include "kernel/unix_socket.h"
 #include "kernel/vmm.h"
+#include "kernel/heap.h"
+#include "abi/uio.h"
+
+#define UNIX_MESSAGE_BYTES (64U * 1024U)
+
+static struct interrupt_frame *
+syscall_unix_message(struct interrupt_frame *frame, bool receiving)
+{
+ struct os_unix_message message;
+ struct os_iovec vectors[OS_IOV_MAX];
+ struct address_space *space = vmm_active_address_space();
+ struct fd_table *table = current_fd_table();
+ struct fd_object *object = NULL, *rights[OS_UNIX_RIGHTS_MAX] = {0};
+ int32_t descriptors[OS_UNIX_RIGHTS_MAX];
+ char small[512], *buffer = small;
+ size_t total = 0, amount = 0, returned = 0, capacity = 0;
+ bool truncated = false, retry = false;
+ int error = 0;
+ if (!vmm_copy_from_user(space, &message, frame->rsi, sizeof(message))) {
+  error = -EFAULT; goto done;
+ }
+ uint32_t allowed = OS_UNIX_MSG_DONTWAIT | (receiving ?
+  OS_UNIX_MSG_CLOEXEC | OS_UNIX_MSG_PEEK : OS_UNIX_MSG_NOSIGNAL);
+ if (message.flags & ~allowed) { error = -EOPNOTSUPP; goto done; }
+ if (message.vector_count > OS_IOV_MAX || (!receiving && message.descriptor_count > OS_UNIX_RIGHTS_MAX)) {
+  error = -EMSGSIZE; goto done;
+ }
+ if (message.vector_count && !vmm_copy_from_user(space, vectors, message.vectors,
+     message.vector_count * sizeof(vectors[0]))) { error = -EFAULT; goto done; }
+ uint64_t full = 0;
+ for (size_t i = 0; i < message.vector_count; i++) {
+  if (vectors[i].length > INT64_MAX - full ||
+      (vectors[i].length && vectors[i].base > UINT64_MAX - vectors[i].length)) {
+   error = -EINVAL; goto done;
+  }
+  full += vectors[i].length;
+ }
+ for (size_t i = 0; i < message.vector_count; i++) {
+  if (vectors[i].length > UNIX_MESSAGE_BYTES - total)
+   vectors[i].length = UNIX_MESSAGE_BYTES - total;
+  if (receiving && vectors[i].length &&
+      !vmm_validate_user_write(space, vectors[i].base, vectors[i].length)) {
+   error = -EFAULT; goto done;
+  }
+  total += vectors[i].length;
+ }
+ capacity = message.descriptor_count < OS_UNIX_RIGHTS_MAX ? message.descriptor_count : OS_UNIX_RIGHTS_MAX;
+ if (receiving) {
+  if (!vmm_validate_user_write(space, frame->rsi, sizeof(message)) ||
+      (capacity && !vmm_validate_user_write(space, message.descriptors, capacity * sizeof(descriptors[0])))) {
+   error = -EFAULT; goto done;
+  }
+ } else if (capacity && !vmm_copy_from_user(space, descriptors, message.descriptors, capacity * sizeof(descriptors[0]))) {
+  error = -EFAULT; goto done;
+ }
+ object = fd_object_acquire(table, frame->rdi);
+ if (object == NULL) { error = -EBADF; goto done; }
+ if (!unix_socket_is_object(object)) { error = -ENOTSOCK; goto done; }
+ if (total > sizeof(small)) {
+  buffer = kheap_alloc(total);
+  if (buffer == NULL) { buffer = small; error = -ENOMEM; goto done; }
+ }
+ if (!receiving) {
+  size_t offset = 0;
+  for (size_t i = 0; i < message.vector_count; i++) {
+   if (vectors[i].length && !vmm_copy_from_user(space, buffer + offset, vectors[i].base, vectors[i].length)) {
+    error = -EFAULT; goto done;
+   }
+   offset += vectors[i].length;
+  }
+  for (size_t i = 0; i < capacity; i++) {
+   rights[i] = fd_object_acquire(table, (uint64_t)(int64_t)descriptors[i]);
+   if (rights[i] == NULL) { error = -EBADF; goto done; }
+  }
+  error = unix_socket_send_message(object, buffer, total, rights, capacity, &amount);
+ } else {
+  error = unix_socket_receive_message(object, buffer, total, table, descriptors, capacity,
+   message.flags, &amount, &returned, &truncated);
+  if (!error) {
+   size_t offset = 0;
+   for (size_t i = 0; i < message.vector_count && offset < amount; i++) {
+    size_t part = vectors[i].length < amount - offset ? vectors[i].length : amount - offset;
+    if (part && !vmm_copy_to_user(space, vectors[i].base, buffer + offset, part)) {
+     error = -EFAULT; break;
+    }
+    offset += part;
+   }
+   message.descriptor_count = returned;
+   message.result_flags = truncated ? OS_UNIX_MSG_CTRUNC : 0;
+   if (!error && ((returned && !vmm_copy_to_user(space, message.descriptors, descriptors, returned * sizeof(descriptors[0]))) ||
+       !vmm_copy_to_user(space, frame->rsi, &message, sizeof(message)))) error = -EFAULT;
+   if (error) for (size_t i = 0; i < returned; i++) (void)fd_close(table, descriptors[i]);
+  }
+ }
+ retry = error == -EAGAIN && !(message.flags & OS_UNIX_MSG_DONTWAIT) && !fd_object_nonblocking(object);
+done:
+ for (size_t i = 0; i < OS_UNIX_RIGHTS_MAX; i++) fd_object_put(rights[i]);
+ fd_object_put(object);
+ if (buffer != small) (void)kheap_free(buffer);
+ if (retry) return process_block_on_channel(frame, fd_readiness_wait_channel());
+ if (error) syscall_error(frame, errno_from_kernel(error));
+ else frame->rax = amount;
+ return frame;
+}
 
 struct interrupt_frame *
 syscall_net_bsp(struct interrupt_frame *frame)
@@ -15,6 +119,10 @@ syscall_net_bsp(struct interrupt_frame *frame)
 	uint64_t number = frame->rax;
 
 	switch (number) {
+	case SYSCALL_UNIX_SENDMSG:
+		return syscall_unix_message(frame, false);
+	case SYSCALL_UNIX_RECVMSG:
+		return syscall_unix_message(frame, true);
 	case SYSCALL_SOCKETPAIR:
 		{
 			int descriptors[2];

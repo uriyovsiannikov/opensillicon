@@ -347,7 +347,8 @@ ProcRenderQueryVersion(ClientPtr client)
     rep.length = 0;
     rep.sequenceNumber = client->sequence;
     rep.majorVersion = RENDER_MAJOR;
-    rep.minorVersion = RENDER_MINOR;
+    /* This server implements gradients, but not the 0.11 blend operators. */
+    rep.minorVersion = 10;
     if (client->swapped) {
         swaps(&rep.sequenceNumber);
         swapl(&rep.length);
