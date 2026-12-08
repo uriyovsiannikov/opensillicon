@@ -2,6 +2,8 @@
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/Xutil.h>
+#include <X11/ICE/ICEutil.h>
 #include <libxfce4ui/libxfce4ui.h>
 #include <libxfce4util/libxfce4util.h>
 #include <xfconf/xfconf.h>
@@ -9,6 +11,7 @@
 #include "abi/ioctl.h"
 #include <errno.h>
 #include <signal.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stddef.h>
@@ -21,8 +24,8 @@
 #include <unistd.h>
 static unsigned draws, clicks;
 static GtkWidget *window, *button;
-static int passed, with_wm, with_panel, input_ready;
-static pid_t window_manager=-1, panel_process=-1;
+static int passed, with_wm, with_panel, with_session, input_ready;
+static pid_t window_manager=-1, panel_process=-1, thunar_process=-1, preferences_process=-1;
 static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data)
 {
  (void)widget; (void)cr; (void)data;
@@ -36,7 +39,7 @@ static void clicked(GtkButton *widget, gpointer data)
  clicks++;
  gtk_button_set_label(widget, "GTK signal OK");
 }
-static int panel_dock_mapped(Display *display)
+static int typed_window_mapped(Display *display, const char *type_name)
 {
  Atom actual; int format; unsigned long count,after; unsigned char *value=NULL;
  int found=0;
@@ -47,7 +50,7 @@ static int panel_dock_mapped(Display *display)
    unsigned char *types=NULL; unsigned long n,left; int f; Atom a;
    if(XGetWindowProperty(display,clients[i],XInternAtom(display,"_NET_WM_WINDOW_TYPE",False),
     0,32,False,XA_ATOM,&a,&f,&n,&left,&types)==Success && f==32 && types) {
-    for(unsigned long j=0;j<n;j++) if(((Atom *)types)[j]==XInternAtom(display,"_NET_WM_WINDOW_TYPE_DOCK",False)) {
+    for(unsigned long j=0;j<n;j++) if(((Atom *)types)[j]==XInternAtom(display,type_name,False)) {
      XWindowAttributes attr;
      if(XGetWindowAttributes(display,clients[i],&attr) && attr.map_state==IsViewable && attr.width>=300 && attr.height>=24) found=1;
     }
@@ -57,6 +60,44 @@ static int panel_dock_mapped(Display *display)
  }
  if(value) XFree(value);
  return found;
+}
+static int class_window_mapped(Display *display, const char *name)
+{
+ Atom actual; int format; unsigned long count,after; unsigned char *value=NULL;
+ int found=0;
+ if(XGetWindowProperty(display,DefaultRootWindow(display),XInternAtom(display,"_NET_CLIENT_LIST",False),
+  0,1024,False,XA_WINDOW,&actual,&format,&count,&after,&value)==Success && format==32 && value) {
+  Window *clients=(Window *)value;
+  static unsigned long previous_count=(unsigned long)-1;
+  int report=with_session && previous_count!=count;
+  previous_count=count;
+  for(unsigned long i=0;i<count;i++) {
+   XClassHint hint={0};
+   if(XGetClassHint(display,clients[i],&hint)) {
+    if(report) fprintf(stderr,"XFCE_SESSION_CLASS name=%s class=%s\n",hint.res_name ? hint.res_name : "",hint.res_class ? hint.res_class : "");
+    if((hint.res_name && !strcmp(hint.res_name,name)) || (hint.res_class && !strcmp(hint.res_class,name))) {
+     XWindowAttributes attr;
+     if(XGetWindowAttributes(display,clients[i],&attr) && attr.map_state==IsViewable) found=1;
+    }
+    if(hint.res_name) XFree(hint.res_name);
+    if(hint.res_class) XFree(hint.res_class);
+   }
+  }
+ }
+ if(value) XFree(value);
+ return found;
+}
+static int thunar_bus_ready(void)
+{
+ GDBusConnection *bus=g_bus_get_sync(G_BUS_TYPE_SESSION,NULL,NULL);
+ if(!bus) return 0;
+ GVariant *reply=g_dbus_connection_call_sync(bus,"org.freedesktop.DBus",
+  "/org/freedesktop/DBus","org.freedesktop.DBus","NameHasOwner",
+  g_variant_new("(s)","org.xfce.Thunar"),G_VARIANT_TYPE("(b)"),G_DBUS_CALL_FLAGS_NONE,1000,NULL,NULL);
+ gboolean owned=FALSE;
+ if(reply) { g_variant_get(reply,"(b)",&owned); g_variant_unref(reply); }
+ g_object_unref(bus);
+ return owned;
 }
 static gboolean finish(gpointer data)
 {
@@ -76,9 +117,18 @@ static gboolean finish(gpointer data)
   if(!framed) fprintf(stderr,"XFWM4_FRAME_FAIL\n");
   if(with_panel) {
    int status=0;
-   int alive=panel_process>0 && waitpid(panel_process,&status,WNOHANG)==0;
-   int dock=panel_dock_mapped(display);
+   int alive=with_session ? window_manager>0 && waitpid(window_manager,&status,WNOHANG)==0 : panel_process>0 && waitpid(panel_process,&status,WNOHANG)==0;
+   int dock=typed_window_mapped(display,"_NET_WM_WINDOW_TYPE_DOCK");
    passed=passed && alive && dock;
+   if(with_session) {
+    int desktop=typed_window_mapped(display,"_NET_WM_WINDOW_TYPE_DESKTOP");
+    int settings=XGetSelectionOwner(display,XInternAtom(display,"_XSETTINGS_S0",False))!=None;
+    int thunar=class_window_mapped(display,"Thunar");
+    int preferences=class_window_mapped(display,"xfce4-settings-manager");
+    passed=passed && desktop && settings && thunar && preferences;
+    fprintf(stderr,"XFCE_SESSION_WINDOWS thunar=%d preferences=%d\n",thunar,preferences);
+    fprintf(stderr,"XFCE_SESSION_COMPONENTS desktop=%d settings=%d dock=%d\n",desktop,settings,dock);
+   }
    if(!alive || !dock) fprintf(stderr,"XFCE_PANEL_FAIL alive=%d dock=%d status=%d\n",alive,dock,status);
   }
  }
@@ -101,11 +151,29 @@ static gboolean input_ready_check(gpointer data)
  int managed=rc==Success && format==32 && count==1 && value && *(Window *)value;
  if(value) XFree(value);
  if(!managed) return G_SOURCE_CONTINUE;
+ if(with_session && (!typed_window_mapped(display,"_NET_WM_WINDOW_TYPE_DESKTOP") ||
+    !typed_window_mapped(display,"_NET_WM_WINDOW_TYPE_DOCK") ||
+    XGetSelectionOwner(display,XInternAtom(display,"_XSETTINGS_S0",False))==None)) return G_SOURCE_CONTINUE;
+ if(with_session) {
+  if(!thunar_bus_ready()) return G_SOURCE_CONTINUE;
+  if(thunar_process<0) {
+   pid_t renderer=fork(); int status=0;
+   if(renderer==0) { execl("/usr/bin/xfdesktop-render-check","xfdesktop-render-check",(char *)NULL); _exit(127); }
+   if(renderer<0) { gtk_main_quit(); return G_SOURCE_REMOVE; }
+   while(waitpid(renderer,&status,0)<0 && errno==EINTR) {}
+   if(!WIFEXITED(status) || WEXITSTATUS(status)) { fprintf(stderr,"XFDESKTOP_RENDER_CHILD_FAIL status=%d\n",status); gtk_main_quit(); return G_SOURCE_REMOVE; }
+   thunar_process=fork();
+   if(thunar_process==0) { execl("/usr/bin/Thunar","Thunar","/",(char *)NULL); _exit(127); }
+   preferences_process=fork();
+   if(preferences_process==0) { execl("/usr/bin/xfce4-settings-manager","xfce4-settings-manager",(char *)NULL); _exit(127); }
+  }
+  if(!class_window_mapped(display,"Thunar") || !class_window_mapped(display,"xfce4-settings-manager")) return G_SOURCE_CONTINUE;
+ }
  gtk_widget_grab_focus(button);
  gtk_window_present(GTK_WINDOW(window));
  gdk_display_flush(gdk_display_get_default());
  input_ready=1;
- if(with_panel) {
+ if(with_panel && !with_session) {
   panel_process=fork();
   if(panel_process==0) {
    setenv("PANEL_DEBUG","module",1);
@@ -113,7 +181,7 @@ static gboolean input_ready_check(gpointer data)
    _exit(127);
   }
  }
- puts("XFWM4_INPUT_READY");
+ puts(with_session ? "XFCE_SESSION_INPUT_READY" : "XFWM4_INPUT_READY");
  return G_SOURCE_REMOVE;
 }
 static int display_ready(void)
@@ -242,10 +310,41 @@ static int settings_check(void)
  return ok;
 }
 
+static int ice_lock_child(const char *mode)
+{
+ pid_t child=fork(); int status=0;
+ if(child==0) { execl("/usr/bin/xfce-ui-smoke","xfce-ui-smoke",mode,(char *)NULL); _exit(127); }
+ if(child<0) return 0;
+ while(waitpid(child,&status,0)<0) if(errno!=EINTR) return 0;
+ return WIFEXITED(status) && WEXITSTATUS(status)==0;
+}
+static int ice_lock_check(void)
+{
+ const char *path="/tmp/opensillicon-ice-auth";
+ CORE_CHECK(IceLockAuthFile(path,1,0,0)==IceAuthLockSuccess);
+ CORE_CHECK(ice_lock_child("--ice-lock-held"));
+ IceUnlockAuthFile(path);
+ CORE_CHECK(ice_lock_child("--ice-lock-free"));
+ CORE_CHECK(ice_lock_child("--ice-lock-crash"));
+ CORE_CHECK(IceLockAuthFile(path,1,0,0)==IceAuthLockSuccess);
+ IceUnlockAuthFile(path);
+ puts("ICE_AUTH_LOCK_OK");
+ return 1;
+}
+
 int main(int argc, char **argv)
 {
+ if(argc==2 && !strncmp(argv[1],"--ice-lock-",11)) {
+  const char *path="/tmp/opensillicon-ice-auth";
+  int result=IceLockAuthFile(path,1,0,0);
+  if(!strcmp(argv[1],"--ice-lock-held")) return result==IceAuthLockTimeout ? 0 : 1;
+  if(result!=IceAuthLockSuccess) return 2;
+  if(!strcmp(argv[1],"--ice-lock-free")) IceUnlockAuthFile(path);
+  return 0;
+ }
  int framebuffer=0, status, result=1;
- with_panel=argc>1 && !strcmp(argv[1],"--with-panel");
+ with_session=argc>1 && !strcmp(argv[1],"--with-session");
+ with_panel=with_session || (argc>1 && !strcmp(argv[1],"--with-panel"));
  with_wm=with_panel || (argc>1 && !strcmp(argv[1],"--with-wm"));
  if(with_wm) {
   argc=1; argv[1]=NULL;
@@ -253,7 +352,13 @@ int main(int argc, char **argv)
   setenv("XDG_CONFIG_DIRS","/usr/etc/xdg",1);
  }
  pid_t server=-1;
- if(!settings_check()) { stop_settings_daemon(); return 2; }
+ struct passwd *account=getpwuid(getuid());
+ const char *home=getenv("HOME"), *user=getenv("USER");
+ if(!account || !home || strcmp(home,account->pw_dir) || !user || strcmp(user,account->pw_name)) {
+  fprintf(stderr,"XFCE_LOGIN_ENV_FAIL\n"); return 2;
+ }
+ puts("XFCE_LOGIN_ENV_OK");
+ if(!settings_check() || !ice_lock_check()) { stop_settings_daemon(); return 2; }
  FcConfig *fonts=FcConfigCreate();
  if(!fonts || !FcConfigAppFontAddFile(fonts,(const FcChar8 *)"/usr/share/xfce-ui-smoke/LiberationSans-Regular.ttf") || !FcConfigSetCurrent(fonts)) return 1;
  setenv("DISPLAY",":0",1);
@@ -269,7 +374,15 @@ int main(int argc, char **argv)
  if(i==200) goto cleanup;
  if(with_wm) {
   window_manager=fork();
-  if(window_manager==0) { execl("/usr/bin/xfwm4","xfwm4","--replace",(char *)NULL); _exit(127); }
+  if(window_manager==0) {
+   if(with_session) {
+    setpgid(0,0);
+    setenv("PANEL_DEBUG","module",1);
+    setenv("XFSM_VERBOSE","1",1);
+    execl("/usr/bin/xfce4-session","xfce4-session",(char *)NULL);
+   } else execl("/usr/bin/xfwm4","xfwm4","--replace",(char *)NULL);
+   _exit(127);
+  }
   if(window_manager<0) goto cleanup;
  }
  if(!gtk_init_check(&argc,&argv)) goto cleanup;
@@ -292,16 +405,19 @@ int main(int argc, char **argv)
  g_signal_connect(window,"draw",G_CALLBACK(draw),NULL);
  gtk_widget_show_all(window);
  if(with_wm) g_timeout_add(100,input_ready_check,NULL);
- g_timeout_add(with_panel ? 25000 : with_wm ? 10000 : 2000,finish,NULL);
+ g_timeout_add(with_session ? 60000 : with_panel ? 25000 : with_wm ? 10000 : 2000,finish,NULL);
  gtk_main();
  result=passed ? 0 : 1;
  gtk_widget_destroy(window);
 cleanup:
+ if(thunar_process>0) { kill(thunar_process,SIGTERM); while(waitpid(thunar_process,&status,0)<0 && errno==EINTR) {} }
+ if(preferences_process>0) { kill(preferences_process,SIGTERM); kill(preferences_process,SIGKILL); while(waitpid(preferences_process,&status,0)<0 && errno==EINTR) {} }
  if(panel_process>0) {
   kill(panel_process,SIGTERM); kill(panel_process,SIGKILL);
   while(waitpid(panel_process,&status,0)<0 && errno==EINTR) {}
  }
  if(window_manager>0) {
+  if(with_session) { kill(-window_manager,SIGTERM); kill(-window_manager,SIGKILL); }
   kill(window_manager,SIGTERM); kill(window_manager,SIGKILL);
   while(waitpid(window_manager,&status,0)<0 && errno==EINTR) {}
  }
@@ -312,7 +428,7 @@ cleanup:
  framebuffer=1; ioctl(STDOUT_FILENO,OS_TIOCSFB,&framebuffer);
  FcConfigDestroy(fonts);
  stop_settings_daemon();
- if(!result) puts(with_panel ? "XFCE4-PANEL_STATIC_OK" : with_wm ? "XFWM4_STATIC_OK" : "XFCE-UI_STATIC_OK");
+ if(!result) puts(with_session ? "XFCE-SESSION_STATIC_OK" : with_panel ? "XFCE4-PANEL_STATIC_OK" : with_wm ? "XFWM4_STATIC_OK" : "XFCE-UI_STATIC_OK");
  else fprintf(stderr,"XFCE_UI_FAIL draws=%u clicks=%u\n",draws,clicks);
  return result;
 }

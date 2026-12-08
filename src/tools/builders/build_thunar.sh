@@ -33,6 +33,13 @@ if [ ! -f "$source/configure" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+patch_file="$root/src/tools/builders/patches/thunar-opensillicon-static.patch"
+if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
+ patch -d "$source" -p1 < "$patch_file"
+else
+ patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
+fi
+
 host_cc=${CC:-gcc}
 gcc_include=$($host_cc -print-file-name=include)
 build_triplet=$(sh "$source/config.guess")
@@ -74,6 +81,7 @@ CPPFLAGS="$common_cpp" CFLAGS="$common_c -D_GNU_SOURCE" \
 	"$source/configure" --build="$build_triplet" --host=x86_64-elf \
 	--x-includes="$root/src/build/x11/prefix/include" --x-libraries="$root/src/build/x11/prefix/lib" --prefix=/usr --disable-shared --enable-static \
 	--disable-gudev --disable-notifications --disable-gtk-doc --disable-introspection
+python3 "$root/src/tools/builders/thunar_static.py" "$source" "$build"
 build_component "LIB thunar $version build" make -j4
 build_component "LIB thunar $version install" make \
 	install DESTDIR="$base/stage"

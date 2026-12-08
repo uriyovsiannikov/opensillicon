@@ -65,6 +65,7 @@ CPPFLAGS="$common_cpp" CFLAGS="$common_c -D_GNU_SOURCE" \
 	"$source/configure" --build="$build_triplet" --host=x86_64-elf \
 	--prefix=/usr --disable-shared --enable-static \
 	--disable-gtk-doc
+printf "\nxfce4_session_DEPENDENCIES += %s %s\n" "$root/src/build/x11/prefix/lib/libICE.a" "$root/src/build/musl/sysroot/lib/libc.a" >> "$build/xfce4-session/Makefile"
 build_component "LIB xfce4-session $version build" make -j4
 build_component "LIB xfce4-session $version install" make \
 	install DESTDIR="$base/stage"

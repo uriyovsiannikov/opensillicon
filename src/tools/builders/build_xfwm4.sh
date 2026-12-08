@@ -65,6 +65,7 @@ CPPFLAGS="$common_cpp" CFLAGS="$common_c -D_GNU_SOURCE" \
 	--prefix=/usr --disable-shared --enable-static \
 	--x-includes="$root/src/build/x11/prefix/include" --x-libraries="$root/src/build/x11/prefix/lib" \
 	--disable-compositor --disable-epoxy --disable-startup-notification --disable-xpresent
+printf "\nxfwm4_DEPENDENCIES += %s %s\n" "$root/src/build/x11/prefix/lib/libICE.a" "$root/src/build/musl/sysroot/lib/libc.a" >> "$build/src/Makefile"
 build_component "LIB xfwm4 $version build" make -j4
 build_component "LIB xfwm4 $version install" make \
 	install DESTDIR="$base/stage"

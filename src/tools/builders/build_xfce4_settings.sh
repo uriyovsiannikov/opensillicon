@@ -65,6 +65,7 @@ CPPFLAGS="$common_cpp" CFLAGS="$common_c -D_GNU_SOURCE" \
 	"$source/configure" --build="$build_triplet" --host=x86_64-elf \
 	--prefix=/usr --disable-shared --enable-static \
 	--enable-x11 --disable-wayland --disable-libxklavier --disable-libnotify --disable-xorg-libinput --disable-gtk-layer-shell --disable-upower-glib --disable-colord --disable-sound-settings
+printf "\nxfsettingsd_DEPENDENCIES += %s %s\n" "$root/src/build/x11/prefix/lib/libICE.a" "$root/src/build/musl/sysroot/lib/libc.a" >> "$build/xfsettingsd/Makefile"
 build_component "LIB xfce4-settings $version build" make -j4
 build_component "LIB xfce4-settings $version install" make \
 	install DESTDIR="$base/stage"

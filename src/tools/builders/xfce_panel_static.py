@@ -25,6 +25,9 @@ s = p.read_text().replace('\tpanel \\\n\tplugins \\', '\tplugins \\\n\tpanel \\'
 p.write_text(s)
 p = build / 'panel/Makefile'
 archives = ' '.join(f'$(top_builddir)/plugins/{name}/.libs/lib{name}.a' for name in plugins)
+s = p.read_text().replace('$(top_builddir)/libxfce4panel/libxfce4panel-$(LIBXFCE4PANEL_VERSION_API).la', '$(top_builddir)/libxfce4panel/.libs/libxfce4panel-2.0.a').replace('$(top_builddir)/common/libpanel-common.la', '$(top_builddir)/common/.libs/libpanel-common.a')
+p.write_text(s)
 with p.open('a') as f:
-    f.write('\nxfce4_panel_DEPENDENCIES += ' + str(root / 'src/build/libwnck/stage/usr/lib/libwnck-3.a') + ' ' + archives + '\n')
+    f.write('\nxfce4_panel_LINK = $(CC) $(xfce4_panel_CFLAGS) $(CFLAGS) $(LDFLAGS) -o $@\n')
+    f.write('\nxfce4_panel_DEPENDENCIES += ' + str(root / 'src/build/libwnck/stage/usr/lib/libwnck-3.a') + ' ' + str(root / 'src/build/x11/prefix/lib/libICE.a') + ' ' + str(root / 'src/build/musl/sysroot/lib/libc.a') + ' ' + archives + '\n')
     f.write('\nxfce4_panel_LDADD += -Wl,--start-group ' + archives + ' $(top_builddir)/common/.libs/libpanel-common.a $(top_builddir)/libxfce4panel/.libs/libxfce4panel-2.0.a -Wl,--end-group\n')

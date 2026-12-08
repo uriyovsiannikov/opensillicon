@@ -1018,3 +1018,53 @@ xfce4-session installs its real MIT-MAGIC-COOKIE-1 authority entries and
 starts clients without the earlier authentication rejection. Authentication
 is retained; no host-authentication bypass was added. The full combined
 session check remains pending on Thunar command-line forwarding.
+
+### Combined XFCE session, desktop and settings build
+
+Native static builds now include xfce4-session, xfce4-settings, xfdesktop
+and Thunar 4.20.0, plus iceauth 1.0.10 and libyaml 0.2.5. The recipes pin
+release hashes and keep host resource generators separate from target
+executables. xfdesktop retains file icons and uses the bundled xfce-blue.jpg
+as its initial backdrop; SVG decoding is not yet available. Optional
+Thunarx integration in xfdesktop, hardware-specific settings integrations,
+notifications and power-service integrations remain disabled/unavailable.
+
+Thunar's four released APR, SBR, UCA and wallpaper extensions now link via
+native static registration. Distinct entry symbols replace module lookup,
+and UCA's resource accessor retains its resource constructor. These are
+build/link checks so far; extension behavior still needs guest coverage.
+The native panel and Thunar executables use direct compiler linking to keep
+archive groups in order: libtool moved --start-group/--end-group ahead of
+the archives. Desktop executable rebuilds track their libc/ICE dependencies.
+
+The combined guest uses genuine xfce4-session and its upstream five-client
+startup configuration, rather than starting the clients in the test. Its
+packages currently contain the core daemons, desktop, Thunar and settings
+manager; most individual settings dialogs are not packaged yet. The test
+uses a 512 MiB live-root reserve and 2 GiB QEMU RAM for the static binaries.
+After ICE/login fixes, the inspected failure screenshot at
+`src/build/xfce-session-system-check/failure.png` shows the real desktop
+backdrop, panel, task buttons and settings-manager window. The settings
+manager is empty because its individual control panels are not yet shipped.
+
+The complete XFCE-SESSION_STATIC_OK gate has **not passed**. It additionally
+requires a visible Thunar window and real keyboard interaction. A second
+Thunar invocation currently fails with "The connection is closed": GLib's
+GApplication forwards stdin using SCM_RIGHTS, which the current native
+sendmsg adapter rejects. Native descriptor passing and enabling the matching
+D-Bus capability are the next required step; the full session is not done.
+
+### Backdrop callback lifetime regression
+
+xfdesktop's loader "closed" signal could free ImageData synchronously,
+after which a failed close called the error path with freed data and invoked
+the client callback twice. Completion now runs after loader_close returns,
+with one success/error branch. The patch also avoids connecting a NULL
+file monitor and logging a NULL configured image filename.
+
+The guest passed XFDESKTOP_RENDER_OK against the actual upstream renderer
+and common library: normal JPEG, malformed PNG, missing image and a solid
+background each produce exactly one callback with the expected surface and
+error state. The live desktop also renders its JPEG backdrop without the
+previous crash. This does not claim SVG support or complete desktop icon,
+file monitoring or settings functionality.

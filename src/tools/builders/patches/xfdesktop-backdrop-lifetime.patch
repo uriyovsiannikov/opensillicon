@@ -1,0 +1,45 @@
+--- a/src/xfdesktop-backdrop-renderer.c
++++ b/src/xfdesktop-backdrop-renderer.c
+@@ -516,7 +516,12 @@
+     } else if (bytes == 0) {
+         g_input_stream_close(stream, NULL, NULL);
+         g_object_unref(stream);
+-        if (!gdk_pixbuf_loader_close(image_data->loader, &error)) {
++        /* close() emits "closed" even on failure. Process completion only
++         * after it returns, so neither branch accesses ImageData already
++         * freed by a synchronous signal callback. */
++        if (gdk_pixbuf_loader_close(image_data->loader, &error)) {
++            loader_closed_cb(image_data->loader, image_data);
++        } else {
+             image_data_error(image_data, error);
+             image_data_free(image_data);
+             g_error_free(error);
+@@ -623,8 +628,6 @@
+ 
+         g_signal_connect(image_data->loader, "size-prepared",
+                          G_CALLBACK(loader_size_prepared_cb), image_data);
+-        g_signal_connect(image_data->loader, "closed",
+-                         G_CALLBACK(loader_closed_cb), image_data);
+ 
+         g_file_read_async(image_data->image_file,
+                           G_PRIORITY_DEFAULT,
+--- a/src/xfdesktop-backdrop-manager.c
++++ b/src/xfdesktop-backdrop-manager.c
+@@ -797,7 +797,7 @@
+     const gchar *property_prefix = rdata->property_prefix;
+ 
+     if (error != NULL && !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+-        g_message("Failed to load image file '%s': %s", g_file_peek_path(rdata->image_file), error->message);
++        g_message("Failed to load image file '%s': %s", rdata->image_file != NULL ? g_file_peek_path(rdata->image_file) : DEFAULT_BACKDROP, error->message);
+     }
+ 
+     if (surface != NULL) {
+@@ -833,7 +833,7 @@
+                                                                    G_FILE_MONITOR_NONE,
+                                                                    NULL,
+                                                                    NULL);
+-                if (backdrop->image_file_monitor == NULL) {
++                if (backdrop->image_file_monitor != NULL) {
+                     g_signal_connect(backdrop->image_file_monitor, "changed",
+                                      G_CALLBACK(backdrop_image_file_changed), backdrop);
+                 }

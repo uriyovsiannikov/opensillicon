@@ -33,6 +33,13 @@ if [ ! -f "$source/configure" ]; then
 	trap - EXIT HUP INT TERM
 fi
 
+patch_file="$root/src/tools/builders/patches/xfdesktop-backdrop-lifetime.patch"
+if patch -d "$source" -p1 --dry-run < "$patch_file" >/dev/null 2>&1; then
+ patch -d "$source" -p1 < "$patch_file"
+else
+ patch -d "$source" -R -p1 --dry-run < "$patch_file" >/dev/null
+fi
+
 host_cc=${CC:-gcc}
 gcc_include=$($host_cc -print-file-name=include)
 build_triplet=$(sh "$source/config.guess")
@@ -53,10 +60,10 @@ python3 "$root/src/tools/builders/meson_cross.py" "$root" "$host_cc" "${CXX:-g++
  "$root/src/build/harfbuzz/stage/usr" "$root/src/build/fribidi/stage/usr" \
  "$root/src/build/expat/stage/usr" "$root/src/build/fontconfig/stage/usr" \
  "$root/src/build/pixman/stage/usr" "$root/src/build/x11/prefix" \
- "$root/src/build/xrender/stage/usr" "$root/src/build/xrandr/stage/usr" "$root/src/build/libxfce4ui/stage/usr" "$root/src/build/libxfce4windowing/stage/usr" "$root/src/build/libwnck/stage/usr" "$root/src/build/libdisplay-info/stage/usr" "$root/src/build/garcon/stage/usr" "$root/src/build/exo/stage/usr"
+ "$root/src/build/xrender/stage/usr" "$root/src/build/xrandr/stage/usr" "$root/src/build/libxfce4ui/stage/usr" "$root/src/build/libxfce4windowing/stage/usr" "$root/src/build/libwnck/stage/usr" "$root/src/build/libdisplay-info/stage/usr" "$root/src/build/garcon/stage/usr" "$root/src/build/exo/stage/usr" "$root/src/build/libyaml/stage/usr"
 export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$base/pkgconfig" PKG_CONFIG_SYSROOT_DIR=
 export PKG_CONFIG='pkg-config --static'
-native_deps=$(pkg-config --libs --static gio-2.0 gtk+-3.0 libxfce4util-1.0 libxfconf-0 libxfce4ui-2 libxfce4kbd-private-3 libxfce4windowing-0 libxfce4windowingui-0 garcon-gtk3-1 exo-2)
+native_deps=$(pkg-config --libs --static gio-2.0 gtk+-3.0 libxfce4util-1.0 libxfconf-0 libxfce4ui-2 libxfce4kbd-private-3 libxfce4windowing-0 libxfce4windowingui-0 garcon-gtk3-1 exo-2 yaml-0.1)
 GDBUS_CODEGEN="$root/src/build/glib/stage/usr/bin/gdbus-codegen" GLIB_COMPILE_RESOURCES=/usr/bin/glib-compile-resources GLIB_GENMARSHAL=/usr/bin/glib-genmarshal GLIB_MKENUMS=/usr/bin/glib-mkenums \
 LDFLAGS="-nostdlib -static -no-pie -L$root/src/build/musl/sysroot/lib -Wl,-T,$root/src/user/c_linker.ld -Wl,$root/src/build/musl/sysroot/lib/crt1.o" \
 LIBS="-Wl,--start-group $native_deps -L$root/src/build/musl/sysroot/lib -lc -lgcc -Wl,--end-group" \
@@ -64,7 +71,8 @@ CPPFLAGS="$common_cpp" CFLAGS="$common_c -D_GNU_SOURCE" \
 	build_component "LIB xfdesktop $version configure" \
 	"$source/configure" --build="$build_triplet" --host=x86_64-elf \
 	--prefix=/usr --disable-shared --enable-static \
-	--enable-x11 --disable-wayland --disable-file-icons --disable-thunarx --disable-notifications
+	--with-default-backdrop-filename=/usr/share/backgrounds/xfce/xfce-blue.jpg --enable-x11 --disable-wayland --enable-file-icons --disable-thunarx --disable-notifications
+printf "\nxfdesktop_DEPENDENCIES += %s %s\n" "$root/src/build/x11/prefix/lib/libICE.a" "$root/src/build/musl/sysroot/lib/libc.a" >> "$build/src/Makefile"
 build_component "LIB xfdesktop $version build" make -j4
 build_component "LIB xfdesktop $version install" make \
 	install DESTDIR="$base/stage"
