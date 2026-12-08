@@ -989,3 +989,13 @@ propagation and system() statuses 37/127 are checked. The musl build also
 removes generic ENOSYS __clone/__set_thread_area objects that otherwise
 compete with native definitions, rebuilds archive membership, and tracks
 compiler-configuration changes for both ordinary and PIC archive objects.
+
+### Console login environment
+
+The console service now builds HOME, USER, LOGNAME and SHELL from the
+configured UID's /etc/passwd entry, and supplies PATH and TERM before exec.
+Other services retain their clean environment. The combined guest check
+passed XFCE_LOGIN_ENV_OK against getpwuid(getuid()). This fixes iceauth's
+missing authority filename, while preserving the existing account layout:
+the shipped user still has /tmp as its home. A persistent private home and
+reboot validation remain pending.

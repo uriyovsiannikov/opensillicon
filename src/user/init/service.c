@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -511,7 +512,26 @@ start_service(struct service *service, uint64_t now)
 			argument += strlen(argument) + 1;
 		}
 		argv[service->argc] = NULL;
-		execve(argv[0], (char *const *)argv, NULL);
+		if (service->console) {
+			struct passwd *account = getpwuid(service->uid);
+			char home[1024], user[256], login[256], shell[1024];
+			if (account == NULL || account->pw_dir == NULL ||
+			    account->pw_name == NULL || account->pw_shell == NULL ||
+			    snprintf(home, sizeof(home), "HOME=%s", account->pw_dir) >= (int)sizeof(home) ||
+			    snprintf(user, sizeof(user), "USER=%s", account->pw_name) >= (int)sizeof(user) ||
+			    snprintf(login, sizeof(login), "LOGNAME=%s", account->pw_name) >= (int)sizeof(login) ||
+			    snprintf(shell, sizeof(shell), "SHELL=%s", account->pw_shell) >= (int)sizeof(shell)) {
+				report(service->name, "cannot prepare console account environment");
+				_exit(126);
+			}
+			char *environment[] = {
+			    home, user, login, shell,
+			    "PATH=/bin:/sbin:/usr/bin:/usr/sbin", "TERM=xterm", NULL
+			};
+			execve(argv[0], (char *const *)argv, environment);
+		} else {
+			execve(argv[0], (char *const *)argv, NULL);
+		}
 		report(service->name, "exec failed");
 		_exit(127);
 	}
