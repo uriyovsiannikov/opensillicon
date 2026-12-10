@@ -1,4 +1,3 @@
-# Internal file rules; included from the root build graph.
 $(BUILD_DIR)/user_init.o: src/user/init/init.c src/include/common/logo_pixels.h \
 		src/user/init/service.h $(LIBC_ARCHIVE) other/logo.png | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -Isrc/user -c $< -o $@
@@ -44,7 +43,7 @@ $(BUILD_DIR)/user_shell.o: src/user/shell/shell.c src/include/abi/exec.h $(LIBC_
 
 # Utilities using the public POSIX runtime need libc startup and headers.
 POSIX_COREUTILS := ls rm uname sleep tail cat head wc stat which pwd mkdir kill basename dirname echo clear seq touch true false host ifconfig ping ps kldload kldunload poweroff reboot
-DEVICECONF_COREUTILS := cpuconf usbconf pciconf blkconf audioconf netconf kldstat
+DEVICECONF_COREUTILS := cpuconf usbconf pciconf blkconf netconf kldstat
 $(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .o,$(DEVICECONF_COREUTILS) deviceconf)): $(BUILD_DIR)/coreutils/%.o: src/user/coreutils/%.c src/user/coreutils/deviceconf.h $(LIBC_ARCHIVE) src/user/Makefile
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
@@ -105,9 +104,6 @@ ROOT_PAYLOAD = $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 		src/user/thirdparty/mbedtls/opensillicon/ca-certificates.crt \
 		$(COREUTILS_ELFS)
 
-# Include room for installed graphical packages and application data (Minecraft
-# writes several MiB of region files even while creating its first world).
-# The live root is loaded into RAM, so keep its reserve smaller than the disk's.
 LIVE_ROOT_RESERVE_MIB ?= 128
 ROOT_RESERVE_MIB ?= 256
 ROOT_INODES ?= 1024
