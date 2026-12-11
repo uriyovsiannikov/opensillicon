@@ -9,20 +9,6 @@ $(BUILD_DIR)/service.o: src/user/init/service.c src/user/init/service.h \
 $(BUILD_DIR)/doas.o: src/user/doas/doas.c | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/txtview.o: src/user/coreutils/txtview.c
-	mkdir -p $(@D)
-	$(CC) $(LIBC_CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/coreutils/txtview.elf: $(BUILD_DIR)/coreutils/txtview.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(BUILD_DIR)/coreutils/txtview.o $(LIBC_ARCHIVE) -lgcc -o $@
-
-$(BUILD_DIR)/coreutils/wavplay.o: src/user/coreutils/wavplay.c src/include/abi/audio.h
-	mkdir -p $(@D)
-	$(CC) $(LIBC_CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/coreutils/wavplay.elf: $(BUILD_DIR)/coreutils/wavplay.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(BUILD_DIR)/coreutils/wavplay.o $(LIBC_ARCHIVE) -lgcc -o $@
-
 $(BUILD_DIR)/coreutils/doas.elf: $(BUILD_DIR)/doas.o $(LIBC_BUILD_DIR)/crt1.o \
 		$(LIBC_ARCHIVE) src/user/c_linker.ld
 	mkdir -p $(@D)

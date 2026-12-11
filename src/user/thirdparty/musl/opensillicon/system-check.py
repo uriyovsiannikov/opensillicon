@@ -75,7 +75,6 @@ with tempfile.TemporaryDirectory(prefix='musl-qmp-') as temporary:
                 ('pciconf -l', None),
                 ('blkconf', None),
                 ('netconf -l', 'Ethernet'),
-                ('audioconf', None),
                 ('kldstat', 'e1000'),
                 ('netconf bad', 'usage: netconf'),
                 ('kill -s 0 1', 'kill: 1: Operation not permitted'),

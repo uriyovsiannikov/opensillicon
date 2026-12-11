@@ -343,12 +343,12 @@ main(int argc, char **argv)
 		return 1;
 	}
 	if (coreutils_start != 0) {
-		static const char *names[] = {"ls", "cat", "txtview", "echo", "pwd",
+		static const char *names[] = {"ls", "cat", "echo", "pwd",
 		    "true", "false", "clear", "uname", "head", "tail",
 		    "wc", "seq", "mkdir", "rm", "touch", "stat", "basename",
 		    "dirname", "kill", "sleep", "which", "ps",
 		    "ping", "poweroff", "reboot", "host", "ifconfig", "kldstat",
-		    "kldload", "kldunload", "pkg", "sysupgrade", "pciconf", "audioconf", "wavplay", "netconf",
+		    "kldload", "kldunload", "pkg", "sysupgrade", "pciconf", "netconf",
 		    "usbconf", "cpuconf", "blkconf", "newfs_silliconfs", "gpart",
 		    "installboot", "mount", "umount", "sync", "doas"};
 		int index;
@@ -382,9 +382,7 @@ main(int argc, char **argv)
 		static const char pkg_conf[] = "https://packages.chipset.bond\n";
 		static const char doas_conf[] =
 		    "permit nopass 1000 as root cmd /bin/pkg\n"
-		    "permit nopass 1000 as root cmd /bin/sysupgrade\n"
-		    "permit nopass 1000 as root cmd /bin/audioconf args --codec\n"
-		    "permit nopass 1000 as root cmd /bin/audioconf args --tone\n";
+		    "permit nopass 1000 as root cmd /bin/sysupgrade\n";
 		static const char resolv_conf[] = "# musl uses DHCP DNS when no nameserver is configured.\n";
 		if (add_data("/etc/passwd", passwd, sizeof(passwd) - 1, 0644) != 0 ||
 		    add_data("/etc/group", group, sizeof(group) - 1, 0644) != 0 ||

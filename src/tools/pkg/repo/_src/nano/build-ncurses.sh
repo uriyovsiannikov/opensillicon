@@ -23,10 +23,13 @@ fi
 if [ ! -x "$host_tools/progs/tic" ] || [ ! -x "$host_tools/progs/infocmp" ]; then
 	mkdir -p "$host_tools"
 	if [ ! -f "$host_tools/Makefile" ]; then
-		build_component "HOST ncurses configure" "$src/configure" \
-			--prefix=/usr --without-shared --without-tests --without-manpages \
-			--without-cxx --without-cxx-binding --without-ada --without-debug \
-			--disable-widec --with-normal
+		(
+			cd "$host_tools"
+			build_component "HOST ncurses configure" "$src/configure" \
+				--prefix=/usr --without-shared --without-tests --without-manpages \
+				--without-cxx --without-cxx-binding --without-ada --without-debug \
+				--disable-widec --with-normal
+		)
 	fi
 	build_component "HOST ncurses tools" make -C "$host_tools" \
 		-j"${NANO_JOBS:-4}"
