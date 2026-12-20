@@ -532,7 +532,16 @@ start_service(struct service *service, uint64_t now)
 			    home, user, login, shell,
 			    "PATH=/bin:/sbin:/usr/bin:/usr/sbin", "TERM=xterm", NULL
 			};
-			execve(argv[0], (char *const *)argv, environment);
+			/* A missing interpreter fails execve. A missing libc makes
+			 * rtld exit 127 before the console shell can start. */
+			bool standard = service->argc == 1 && !strcmp(argv[0], "/bin/sh");
+			if (!standard || !service->state.has_status || service->state.status != 127)
+				execve(argv[0], (char *const *)argv, environment);
+			if (standard) {
+				report(service->name, "starting static rescue shell");
+				argv[0] = "/rescue/sh";
+				execve(argv[0], (char *const *)argv, environment);
+			}
 		} else {
 			execve(argv[0], (char *const *)argv, NULL);
 		}
