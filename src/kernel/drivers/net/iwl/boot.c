@@ -4,13 +4,21 @@
 /* Intel v2 self-load registers, offsets from BAR0. */
 #define BOOT_CTRL 0x000U
 #define INT_CAUSE 0x008U
+#define INT_MASK 0x00cU
+#define FH_INT_CAUSE 0x010U
 #define GP_CNTRL 0x024U
+#define MBOX_SET 0x088U
 #define CONTEXT_ADDR 0x118U
 #define IML_ADDR 0x120U
 #define IML_SIZE 0x128U
 #define HBUS_WRITE_POINTER 0x460U
 #define HBUS_RX_QUEUE_0 (512U << 16)
 #define AUTO_BOOT (1U << 1)
+#define PCI_OWNER (1U << 22)
+#define OS_ALIVE (1U << 5)
+#define MAC_INIT (1U << 6)
+#define MAC_STATUS (1U << 20)
+#define MAC_ACCESS (1U << 21)
 #define INT_ALIVE (1U << 0)
 #define INT_SW_ERROR (1U << 25)
 #define INT_HW_ERROR (1U << 29)
@@ -22,6 +30,48 @@
 #define DMA_STOP_MAX_POLLS 5000000U
 #define ALIVE_TIMEOUT_NS 2000000000ULL
 #define ALIVE_MAX_POLLS 50000000U
+#define MAC_TIMEOUT_NS 25000000ULL
+#define MAC_MAX_POLLS 2000000U
+
+bool
+iwl_boot_prepare(volatile uint32_t *bar, size_t bytes)
+{
+	if (!bar || bytes < IWL_BOOT_BAR_BYTES)
+		return false;
+	uint32_t config = bar[BOOT_CTRL / 4];
+	uint32_t control = bar[GP_CNTRL / 4];
+	if (config == UINT32_MAX || (config & AUTO_BOOT) || control == UINT32_MAX ||
+	    (control & (SOFTWARE_RESET | DMA_STOP_REQUEST | DMA_STOPPED)))
+		return false;
+
+	bar[BOOT_CTRL / 4] = config | PCI_OWNER;
+	config = bar[BOOT_CTRL / 4];
+	if (config == UINT32_MAX || !(config & PCI_OWNER))
+		return false;
+	bar[MBOX_SET / 4] = OS_ALIVE;
+	bar[INT_MASK / 4] = 0;
+	bar[INT_CAUSE / 4] = UINT32_MAX;
+	bar[FH_INT_CAUSE / 4] = UINT32_MAX;
+	control = bar[GP_CNTRL / 4];
+	if (control == UINT32_MAX ||
+	    (control & (SOFTWARE_RESET | DMA_STOP_REQUEST | DMA_STOPPED)))
+		return false;
+	bar[GP_CNTRL / 4] = control | MAC_ACCESS | MAC_INIT;
+
+	uint64_t start = timer_monotonic_ns();
+	for (unsigned int poll = 0; poll < MAC_MAX_POLLS; poll++) {
+		control = bar[GP_CNTRL / 4];
+		if (control == UINT32_MAX ||
+		    (control & (SOFTWARE_RESET | DMA_STOP_REQUEST | DMA_STOPPED)))
+			return false;
+		if (control & MAC_STATUS)
+			return true;
+		if (timer_monotonic_ns() - start >= MAC_TIMEOUT_NS)
+			return false;
+		__asm__ volatile ("pause" : : : "memory");
+	}
+	return false;
+}
 
 static bool
 reclaim_buffers(struct iwl_boot *boot)
@@ -125,7 +175,7 @@ enum iwl_alive_result
 iwl_boot_wait_alive(struct iwl_boot *boot, volatile uint32_t *bar,
     size_t bytes, uint8_t version, struct iwl_alive *alive)
 {
-	if (!boot || !boot->rx || !bar || bytes < HBUS_WRITE_POINTER + sizeof(uint32_t) ||
+	if (!boot || !boot->rx || !bar || bytes < IWL_BOOT_BAR_BYTES ||
 	    !alive || version < 6 || version > 8)
 		return IWL_ALIVE_INVALID;
 	uint64_t start = timer_monotonic_ns();

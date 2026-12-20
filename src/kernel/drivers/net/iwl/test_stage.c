@@ -11,11 +11,17 @@ static uint64_t stop_ack_after;
 static volatile uint32_t *boot_cause;
 static volatile uint32_t *rx_doorbell;
 static struct iwl_queue_memory *boot_rx;
+static volatile uint32_t *mac_control;
 
 uint64_t
 timer_monotonic_ns(void)
 {
 	stop_time += 1000000;
+	if (mac_control) {
+		assert((*mac_control & ((1U << 21) | (1U << 6))) ==
+		    ((1U << 21) | (1U << 6)));
+		*mac_control |= 1U << 20;
+	}
 	if (stop_control && stop_time >= stop_ack_after) {
 		assert(*stop_control & (1U << 29));
 		*stop_control |= 1U << 28;
@@ -35,6 +41,28 @@ timer_monotonic_ns(void)
 		boot_rx->rx_head = 1;
 	}
 	return stop_time;
+}
+
+static void
+test_prepare(void)
+{
+	uint32_t bar[IWL_BOOT_BAR_BYTES / 4] = {0x102};
+	assert(!iwl_boot_prepare(bar, sizeof(bar)) && bar[0] == 0x102);
+	bar[0] = 0x100;
+	bar[0x024 / 4] = UINT32_MAX;
+	assert(!iwl_boot_prepare(bar, sizeof(bar)) && bar[0] == 0x100);
+	bar[0x024 / 4] = 0x08000000;
+	assert(!iwl_boot_prepare(bar, sizeof(bar) - 4));
+	assert(!iwl_boot_prepare(bar, sizeof(bar)));
+	assert(!bar[0x118 / 4] && !bar[0x120 / 4] && !(bar[0] & 2));
+	mac_control = &bar[0x024 / 4];
+	assert(iwl_boot_prepare(bar, sizeof(bar)));
+	assert(bar[0] == ((1U << 22) | 0x100));
+	assert(bar[0x088 / 4] == (1U << 5));
+	assert(bar[0x008 / 4] == UINT32_MAX && bar[0x00c / 4] == 0);
+	assert(bar[0x010 / 4] == UINT32_MAX);
+	assert(*mac_control & 0x08000000);
+	mac_control = NULL;
 }
 
 static uint64_t
@@ -147,6 +175,7 @@ main(int argc, char **argv)
 		assert(!live && next == 4096);
 	}
 	assert(iwl_stage_prepare(&stage, &fw) && live == 4);
+	test_prepare();
 	assert(!iwl_stage_prepare(&stage, &fw));
 	assert(stage.iml_size == fw.iml_size);
 	assert(!memcmp(memory + stage.iml_address, fw.iml, fw.iml_size));

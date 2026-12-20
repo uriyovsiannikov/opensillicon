@@ -3,12 +3,18 @@
 
 #include "context.h"
 
+#define IWL_BOOT_BAR_BYTES 0x464U
+
 struct iwl_boot {
 	struct dma_buffer buffers[IWL_REGION_COUNT + 3];
 	const struct iwl_queue_memory *rx;
 	unsigned int owned;
 	bool rx_published;
 };
+
+/* Activate an idle BZ MAC under exclusive BAR0 access. Prepare legacy polling
+ * with interrupts masked. This does not publish any DMA addresses. */
+bool iwl_boot_prepare(volatile uint32_t *bar, size_t bytes);
 
 /* Requires an idle, initialized controller with load interrupts configured,
  * and a writable BAR0. Keep the boot object and allocations until DMA stops. */
