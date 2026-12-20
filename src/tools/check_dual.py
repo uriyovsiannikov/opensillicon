@@ -67,11 +67,11 @@ size=512MiB, type={ROOT_TYPE}
     if kernel:
         build_test_uki(work, kernel)
         run("mmd", "-i", esp, "::/EFI", "::/EFI/Vendor", "::/EFI/Example",
-            "::/EFI/Other", "::/EFI/BOOT", "::/EFI/Linux")
+            "::/EFI/Other", "::/EFI/Linux")
         run("mcopy", "-i", esp, work / "test.efi", "::/EFI/Vendor/Workstation-6.15.3-test-x64.efi")
         run("mcopy", "-i", esp, marker, "::/EFI/Linux/broken.efi")
         for path in ("Example/GRUBX64.EFI", "Other/grubx64.efi", "Other/shimx64.efi",
-                     "BOOT/BOOTX64.EFI"):
+                     "Vendor/BOOTX64.EFI"):
             run("mcopy", "-i", esp, "src/build/storage/reboot.efi", "::/EFI/" + path)
     run("mkfs.btrfs", "-q", linux)
     with disk.open("r+b") as f:
