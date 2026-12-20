@@ -11,6 +11,7 @@ OVMF_CODE ?= $(firstword $(wildcard \
 	/usr/share/OVMF/OVMF_CODE_4M.fd \
 	/usr/share/edk2/ovmf/OVMF_CODE.fd \
 	/usr/share/edk2/x64/OVMF_CODE.fd \
+	/usr/share/edk2/x64/OVMF_CODE.4m.fd \
 	/usr/share/qemu/edk2-x86_64-code.fd))
 BUILD_DIR := src/build
 ISO_ROOT := $(BUILD_DIR)/iso_root
