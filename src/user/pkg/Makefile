@@ -934,6 +934,7 @@ $(LIBXFONT_BUILD_DIR):
 
 # libXfont needs the Xtrans headers and pkg-config file before client builds.
 XTRANS_PC := $(X11_PREFIX)/share/pkgconfig/xtrans.pc
+$(X11_PREFIX)/lib/libX11.a: $(XTRANS_PC)
 $(XTRANS_PC): src/tools/pkg/repo/_src/twm/deps/libxtrans/configure $(XORGPROTO_INSTALL_STAMP)
 	mkdir -p $(BUILD_DIR)/x11/libxtrans
 	cd $(BUILD_DIR)/x11/libxtrans && \

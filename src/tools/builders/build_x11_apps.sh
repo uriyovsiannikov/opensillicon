@@ -126,6 +126,7 @@ else
 fi
 build_component "PKG twm" meson compile -C "$root/src/build/x11/twm"
 
+# The OpenSillicon xtermcap.h port only declares the termcap API.
 # Use POSIX termios. Disable session accounting: the target libc provides
 # utmp declarations and stubs, but the OS has no utmp or lastlog service.
 mkdir -p "$root/src/build/x11/xterm"
@@ -134,9 +135,9 @@ xterm_cpp="-DOPEN_SILLICON -D_POSIX_C_SOURCE=200809L -DUSE_TERMIOS -DUSE_POSIX_T
 xterm_ld="$(cat "$root/src/mk/dynamic.flags") -no-pie -L$prefix/lib -Wl,--build-id=none -Wl,-z,noexecstack $root/src/build/musl/sysroot/lib/Scrt1.o $root/src/build/musl/sysroot/lib/libc.so.1 $prefix/lib/libi18n.a"
 CPPFLAGS="$xterm_cpp" CFLAGS="$common_c" LDFLAGS="$xterm_ld" \
 	LIBS="-Wl,--start-group -lXaw -lXmu -lXt -lSM -lICE -lXext -lX11 -lxcb -lXau -lXpm $root/src/build/nano/ncurses/lib/libncurses.a $root/src/build/musl/sysroot/lib/libc.so.1 -Wl,--end-group -lgcc" \
-	cf_cv_have_utmp=no cf_cv_path_lastlog=no \
+	ac_cv_func_tigetstr=no cf_cv_have_utmp=no cf_cv_path_lastlog=no \
 	build_component "PKG xterm configure" "$root/src/tools/pkg/repo/_src/twm/xterm/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
-	--disable-imake --disable-man-pages --disable-setuid --disable-luit \
+	--disable-freetype --without-xinerama --disable-imake --disable-man-pages --disable-setuid --disable-luit \
 	--disable-tek4014 --disable-wide-chars --disable-openpty --disable-regex \
 	--disable-tcap-query --disable-tcap-fkeys --disable-pty-handshake \
 	--with-app-defaults=/etc/X11/app-defaults
