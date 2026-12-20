@@ -75,7 +75,9 @@ configure_installer_console(void)
 		char *end = p;
 		while (*end && *end != ' ' && *end != '\t' && *end != '\n')
 			end++;
-		if (end - p == 9 && memcmp(p, "installer", 9) == 0)
+		if (end - p == 14 && memcmp(p, "installer-dual", 14) == 0)
+			requested = 2;
+		else if (!requested && end - p == 9 && memcmp(p, "installer", 9) == 0)
 			requested = 1;
 		p = end;
 	}
@@ -104,7 +106,9 @@ configure_installer_console(void)
 	memset(
 	    installer_console->command, 0, sizeof(installer_console->command));
 	strcpy(installer_console->command, "/bin/scinstall");
-	installer_console->argc = 1;
+	if (requested == 2)
+		strcpy(installer_console->command + sizeof("/bin/scinstall"), "--dual");
+	installer_console->argc = requested;
 	installer_console->uid = installer_console->gid = 0;
 	installer_console->policy = RESTART_NEVER;
 }
