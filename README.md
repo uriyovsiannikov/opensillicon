@@ -50,9 +50,10 @@ copies of the root image at both sector sizes. The test checks for init
 on the serial console and a persisted boot log on each virtual disk.
 
 Build the Live USB image with `make live-iso`. Choose OpenSillicon Live
-to inspect `/tmp/btlog.log` and `blkconf -l`. The installer replaces the
-entire selected disk, including all existing partitions. Back up data
-before confirming installation.
+to inspect `/tmp/btlog.log` and `blkconf -l`. The whole-disk installer replaces
+all partitions. For a disk shared
+with another OS, use the [prepared dual boot mode](src/user/scinstall/DUAL_BOOT.md).
+Back up the disk before changing partitions.
 
 ## source map
 
