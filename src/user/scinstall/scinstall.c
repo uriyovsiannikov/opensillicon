@@ -145,7 +145,7 @@ choose_disk(char path[32], bool dual)
 }
 
 static int
-boot_sources(void)
+boot_sources(bool creating_gpt)
 {
 	static const char *paths[] = {
 	    "/boot/BOOTX64.EFI", "/boot/kernel.elf", "/boot/init.cpi"};
@@ -166,6 +166,9 @@ boot_sources(void)
 			memcmp(bytes, "070702", 6)))
 			return -EINVAL;
 	}
+	/* Existing GPT partitions already have UUIDs. */
+	if (!creating_gpt)
+		return 0;
 	int fd = open("/dev/urandom", O_RDONLY);
 	if (fd < 0)
 		return -errno;
@@ -372,7 +375,7 @@ main(int argc, char **argv)
 	if (!error && ioctl(d.fd, DIOCGFLUSH) != 0)
 		error = -errno;
 	if (!error)
-		error = boot_sources();
+		error = boot_sources(!dual);
 	if (!error)
 		error = directory(TARGET, 0755);
 	if (!error) {
