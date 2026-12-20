@@ -83,3 +83,9 @@ format-errors-check: | $(BUILD_DIR)
 		src/user/storage/esp.c src/user/storage/newfs.c src/user/storage/encoding.c \
 		-o $(BUILD_DIR)/test_format_errors
 	$(BUILD_DIR)/test_format_errors
+
+# Requires KVM with x2APIC support on the host.
+.PHONY: apic-check
+apic-check: check-ovmf iso $(ROOT_IMAGE)
+	python3 src/tools/check_nvme.py --apic "$(QEMU)" "$(OVMF_CODE)" \
+		"$(BUILD_DIR)/opensillicon.iso" "$(ROOT_IMAGE)"
