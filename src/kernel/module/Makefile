@@ -37,11 +37,13 @@ $(BUILD_DIR)/modules/i219.ko: $(filter-out $(BUILD_DIR)/modules/e1000_entry.o,$(
 	$(LD) -r $^ -o $@
 	$(OBJCOPY) --remove-section=.note.gnu.property $@
 
-$(BUILD_DIR)/modules/iwlprobe.ko: src/kernel/drivers/net/iwl/probe.c src/kernel/module/Makefile src/mk/common.mk
+$(BUILD_DIR)/modules/iwl_%.o: src/kernel/drivers/net/iwl/%.c src/kernel/module/Makefile src/mk/common.mk
 	mkdir -p $(dir $@)
 	$(CC) $(MODULE_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/modules/iwlprobe.ko: $(BUILD_DIR)/modules/iwl_probe.o $(BUILD_DIR)/modules/iwl_firmware.o
+	$(LD) -r $^ -o $@
 	$(OBJCOPY) --remove-section=.note.gnu.property $@
 
--include $(MODULE_OBJECTS:.ko=.d)
-
--include $(wildcard $(BUILD_DIR)/modules/*.d)
+-include $(E1000_MODULE_OBJECTS:.o=.d)
+-include $(addprefix $(BUILD_DIR)/modules/,i219_entry.d i219probe.d iwl_probe.d iwl_firmware.d)

@@ -1,5 +1,6 @@
 #include "kernel/driver_api.h"
 #include "kernel/iwl_profile.h"
+#include "firmware.h"
 
 /* Intel iwlwifi/iwl-csr.h. These CSRs are accessible without waking the MAC. */
 #define CSR_GP_CNTRL 0x024U
@@ -81,6 +82,31 @@ probe_bar(const struct pci_device_lease *device)
 	return ok;
 }
 
+static bool
+inspect_firmware(const uint8_t *image, size_t size, void *context)
+{
+	struct iwl_firmware fw;
+	(void)context;
+	if (!iwl_parse_firmware(image, size, &fw)) {
+		klog("iwlprobe: invalid or unsupported runtime TLVs\n");
+		return false;
+	}
+	klog("iwlprobe: firmware API ");
+	klog_u64(fw.major);
+	klog(" build ");
+	log_register(fw.minor);
+	klog(" patch ");
+	klog_u64(fw.patch);
+	klog(" sections LMAC=");
+	klog_u64(fw.count[IWL_LMAC]);
+	klog(" UMAC=");
+	klog_u64(fw.count[IWL_UMAC]);
+	klog(" paging=");
+	klog_u64(fw.count[IWL_PAGING]);
+	klog("\n");
+	return true;
+}
+
 int
 module_init(void)
 {
@@ -107,5 +133,9 @@ module_init(void)
 		klog("iwlprobe: cannot release PCI function\n");
 		return -1;
 	}
-	return ok ? 0 : -1;
+	if (!ok)
+		return -1;
+	if (!kernel_driver_firmware(IWL_FW_NAME, inspect_firmware, NULL))
+		klog("iwlprobe: firmware unavailable or rejected: " IWL_FW_NAME "\n");
+	return 0;
 }

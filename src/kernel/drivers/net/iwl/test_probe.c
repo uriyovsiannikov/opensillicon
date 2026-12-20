@@ -1,4 +1,4 @@
-/* Host test: cc -Isrc/include src/kernel/drivers/net/iwl/{probe,test_probe}.c -o /tmp/test_iwl */
+#include "firmware.h"
 #include <assert.h>
 #include <string.h>
 #include "kernel/driver_api.h"
@@ -17,6 +17,17 @@ static bool duplicate, map_failed;
 static char log_text[512];
 
 uint32_t kernel_driver_api_version(void) { return KERNEL_DRIVER_API_VERSION; }
+static unsigned int requests;
+void klog_u64(uint64_t value) { (void)value; }
+
+bool kernel_driver_firmware(const char *name, driver_firmware_consumer consume,
+    void *context)
+{
+	assert(strcmp(name, IWL_FW_NAME) == 0 && releases == claims);
+	requests++;
+	return consume((const uint8_t *)"bad", 3, context);
+}
+
 void klog(const char *s)
 {
 	assert(strlen(log_text) + strlen(s) < sizeof(log_text));
@@ -104,6 +115,7 @@ int main(void)
 	map_failed = false;
 	assert(module_init() == 0 && releases == 2 && unmaps == 1);
 	assert(strstr(log_text, "HW_REV=0x00000461 HW_RF_ID=0x0010a100"));
+	assert(requests == 1 && strstr(log_text, "invalid or unsupported"));
 	csr[0x28 / 4] = UINT32_MAX;
-	assert(module_init() != 0 && releases == 3 && unmaps == 2);
+	assert(module_init() != 0 && releases == 3 && unmaps == 2 && requests == 1);
 }

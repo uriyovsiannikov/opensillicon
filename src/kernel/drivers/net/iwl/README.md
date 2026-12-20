@@ -11,13 +11,16 @@ releases the mapping and device claim after probing.
 On the development machine Linux identified an AX201 160 MHz with
 revision 0x461 and RF ID 0x10a100 and loaded
 `iwlwifi-bz-b0-hr-b0-100.ucode`. These are reference observations.
-The probe does not load firmware, enable the radio or create an interface.
+The probe reads the optional image into host memory after releasing PCI
+resources and logs the version and runtime section counts. This checks
+structure only. It does not authenticate the firmware, upload it to the
+radio or create an interface.
 
 Run the PCI and MMIO mock test from the project root with
 
 ```sh
 cc -Wall -Wextra -Werror -Isrc/include src/kernel/drivers/net/iwl/probe.c \
-    src/kernel/drivers/net/iwl/test_probe.c -o src/build/test_iwl
+    src/kernel/drivers/net/iwl/firmware.c src/kernel/drivers/net/iwl/test_probe.c -o src/build/test_iwl
 src/build/test_iwl
 ```
 
@@ -34,4 +37,14 @@ fw=iwlwifi-bz-b0-hr-b0-100.ucode
 zstd -dc "/usr/lib/firmware/intel/iwlwifi/$fw.zst" > "src/build/iwl-fw/$fw"
 cp /usr/share/licenses/linux-firmware-intel/LICENCE.iwlwifi_firmware src/build/iwl-fw/
 make root IWL_FW_DIR=src/build/iwl-fw
+```
+
+
+Run the parser test against the same file with
+
+```sh
+cc -Wall -Wextra -Werror -fsanitize=address,undefined \
+    src/kernel/drivers/net/iwl/firmware.c src/kernel/drivers/net/iwl/test_firmware.c \
+    -o src/build/test_iwl_fw
+src/build/test_iwl_fw src/build/iwl-fw/iwlwifi-bz-b0-hr-b0-100.ucode
 ```
