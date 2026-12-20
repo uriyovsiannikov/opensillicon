@@ -9,6 +9,7 @@
 #include "kernel/smp.h"
 #include "kernel/spinlock.h"
 #include "kernel/vmm.h"
+#include "kernel/text.h"
 
 #define PAGE_SIZE 4096ULL
 #define PTE_PRESENT 0x001ULL
@@ -19,9 +20,11 @@
 #define PTE_LARGE 0x080ULL
 #define PTE_SHARED 0x200ULL
 #define PTE_PRIVATE 0x400ULL
+#define PTE_TEXT 0x800ULL /* immutable cache frame in a private mapping */
 #define PTE_NX (1ULL << 63)
 #define PTE_ADDRESS 0x000ffffffffff000ULL
 #define VMM_PRIVATE 0x10U
+#define VMM_TEXT 0x20U
 #define USER_BASE 0x0000000000010000ULL
 #define USER_END 0x00007ffffffff000ULL
 #define KERNEL_BASE 0xffff800000000000ULL
@@ -41,8 +44,9 @@ static struct address_space *address_spaces;
 static bool initialized;
 static struct spinlock address_space_lifecycle_lock = SPINLOCK_INITIALIZER;
 static struct spinlock kernel_mapping_lock = SPINLOCK_INITIALIZER;
+static bool copy_physical_page(uint64_t source, uint64_t destination);
 static bool unmap_user_page(struct address_space *space,
-	uint64_t virtual_address, uint64_t *physical_address, bool allow_private);
+	uint64_t virtual_address, uint64_t *physical_address, bool allow_private, bool *was_text);
 
 static bool
 address_space_valid(const struct address_space *space)
@@ -301,6 +305,8 @@ map_in_root(uint64_t root_physical, uint64_t virtual_address,
 		entry_flags |= PTE_PCD | PTE_PWT;
 	if ((flags & VMM_PRIVATE) != 0)
 		entry_flags |= PTE_PRIVATE;
+	if (flags & VMM_TEXT)
+		entry_flags |= PTE_TEXT;
 	if ((flags & VMM_EXEC) == 0)
 		entry_flags |= PTE_NX;
 	for (i = 0; i < sizeof(shifts) / sizeof(shifts[0]); i++) {
@@ -378,7 +384,8 @@ vmm_map_page_locked(struct address_space *space, uint64_t virtual_address,
 	bool private_mapping = (flags & VMM_PRIVATE) != 0;
 	bool user_mapping = (flags & VMM_USER) != 0;
 
-	if (!initialized || (flags & ~0x1fU) != 0 ||
+	if (!initialized || (flags & ~0x3fU) != 0 ||
+	    ((flags & VMM_TEXT) && (!private_mapping || (flags & VMM_WRITE))) ||
 	    (flags & (VMM_WRITE | VMM_EXEC)) == (VMM_WRITE | VMM_EXEC) ||
 	    (virtual_address & (PAGE_SIZE - 1)) != 0 ||
 	    (physical_address & (PAGE_SIZE - 1)) != 0 ||
@@ -624,7 +631,7 @@ vmm_shm_detach_locked(struct address_space *space, uint64_t base)
 
 static bool
 unmap_user_page(struct address_space *space, uint64_t virtual_address,
-	uint64_t *physical_address, bool allow_private)
+	uint64_t *physical_address, bool allow_private, bool *was_text)
 {
 	static const unsigned int shifts[] = {39, 30, 21};
 	uint64_t *table;
@@ -669,6 +676,8 @@ unmap_user_page(struct address_space *space, uint64_t virtual_address,
 		    (allow_private && (entry & PTE_PRIVATE) == 0))
 			return false;
 		*physical_address = entry & PTE_ADDRESS;
+		if (was_text)
+			*was_text = (entry & PTE_TEXT) != 0;
 		table[index] = 0;
 	}
 	__asm__ volatile ("invlpg (%0)" : : "r" ((void *)(uintptr_t)virtual_address)
@@ -738,7 +747,7 @@ vmm_unmap_page_locked(struct address_space *space, uint64_t virtual_address,
 	}
 	if (kernel_mapping)
 		kernel_lock_flags = spinlock_lock_irqsave(&kernel_mapping_lock);
-	result = unmap_user_page(space, virtual_address, physical_address, false);
+	result = unmap_user_page(space, virtual_address, physical_address, false, NULL);
 	if (kernel_mapping)
 		spinlock_unlock_irqrestore(&kernel_mapping_lock, kernel_lock_flags);
 	return result;
@@ -811,7 +820,7 @@ private_mapping_append(struct address_space *space,
 
 static int
 vmm_private_map_locked(struct address_space *space, uint64_t size,
-	uint64_t *base_out)
+	const uint64_t *text, uint64_t *base_out)
 {
 	struct private_mapping *mapping = NULL;
 	uint64_t rounded_size;
@@ -867,29 +876,39 @@ vmm_private_map_locked(struct address_space *space, uint64_t size,
 		uint64_t *leaf_table;
 		unsigned int leaf_index;
 
-		if (!pmm_alloc_page(&physical))
-			goto rollback;
-		if (!zero_physical_page(physical)) {
-			if (!pmm_free_page(physical))
-				goto invariant_failure;
-			goto rollback;
+		bool shared = text && text[i];
+		unsigned int flags = VMM_USER | VMM_PRIVATE;
+		uint64_t expected = PTE_PRESENT | PTE_USER | PTE_PRIVATE;
+		if (shared) {
+			physical = text[i];
+			flags |= VMM_TEXT | VMM_EXEC;
+			expected |= PTE_TEXT;
+			mapping->page_protections[i] = VMM_PROT_READ | VMM_PROT_EXEC;
+		} else {
+			flags |= VMM_WRITE;
+			expected |= PTE_WRITE | PTE_NX;
+			if (!pmm_alloc_page(&physical))
+				goto rollback;
+			if (!zero_physical_page(physical)) {
+				if (!pmm_free_page(physical))
+					goto invariant_failure;
+				goto rollback;
+			}
 		}
-		if (!vmm_map_page_locked(space, virtual_address, physical,
-		    VMM_USER | VMM_WRITE | VMM_PRIVATE)) {
-			if (!pmm_free_page(physical))
+		if (!vmm_map_page_locked(space, virtual_address, physical, flags)) {
+			if (!shared && !pmm_free_page(physical))
 				goto invariant_failure;
 			goto rollback;
 		}
 		if (!user_leaf_entry(space, virtual_address, &leaf_table,
 		    &leaf_index) ||
 		    (leaf_table[leaf_index] & (PTE_PRESENT | PTE_USER | PTE_WRITE |
-		    PTE_PRIVATE | PTE_NX)) != (PTE_PRESENT | PTE_USER | PTE_WRITE |
-		    PTE_PRIVATE | PTE_NX)) {
+		    PTE_PRIVATE | PTE_NX | PTE_TEXT)) != expected) {
 			uint64_t unmapped_physical;
 
 			if (!unmap_user_page(space, virtual_address, &unmapped_physical,
-			    true) || unmapped_physical != physical ||
-			    !pmm_free_page(physical) ||
+			    true, NULL) || unmapped_physical != physical ||
+			    (!shared && !pmm_free_page(physical)) ||
 			    !reclaim_empty_user_tables(space, virtual_address))
 				goto invariant_failure;
 			goto rollback;
@@ -911,8 +930,8 @@ rollback:
 		mapped--;
 		address = base + (uint64_t)mapped * PAGE_SIZE;
 		if (!unmap_user_page(space, address,
-		    &physical, true) || physical != mapping->physical_pages[mapped] ||
-		    !pmm_free_page(physical) ||
+		    &physical, true, NULL) || physical != mapping->physical_pages[mapped] ||
+		    ((!text || !text[mapped]) && !pmm_free_page(physical)) ||
 		    !reclaim_empty_user_tables(space, address))
 			goto invariant_failure;
 	}
@@ -939,7 +958,7 @@ vmm_private_map_protected_locked(struct address_space *space, uint64_t size,
 		return -EINVAL;
 	}
 	*base_out = 0;
-	result = vmm_private_map_locked(space, size, &base);
+	result = vmm_private_map_locked(space, size, NULL, &base);
 	if (result != 0)
 		return result;
 	if (protection != (VMM_PROT_READ | VMM_PROT_WRITE)) {
@@ -1002,8 +1021,9 @@ vmm_private_unmap_locked(struct address_space *space, uint64_t base,
 	for (i = 0; i < mapping->page_count; i++) {
 		uint64_t physical;
 
+		bool was_text;
 		if (!unmap_user_page(space, base + (uint64_t)i * PAGE_SIZE,
-		    &physical, true) || physical != mapping->physical_pages[i]) {
+		    &physical, true, &was_text) || physical != mapping->physical_pages[i]) {
 			klog("panic: validated private mapping could not unmap\n");
 			kernel_halt();
 		}
@@ -1012,9 +1032,7 @@ vmm_private_unmap_locked(struct address_space *space, uint64_t base,
 			klog("panic: private mapping page-table cleanup failed\n");
 			kernel_halt();
 		}
-	}
-	for (i = 0; i < mapping->page_count; i++) {
-		if (!pmm_free_page(mapping->physical_pages[i])) {
+		if (!(was_text ? text_page_release(physical) : pmm_free_page(physical))) {
 			klog("panic: private mapping page release failed\n");
 			kernel_halt();
 		}
@@ -1056,6 +1074,8 @@ vmm_private_protect_locked(struct address_space *space, uint64_t base,
 	size_t i;
 	bool active_on_any_cpu;
 	uint64_t lock_flags;
+	uint64_t *copies = NULL;
+	bool detach = false;
 
 	if (!vmm_private_protection_valid(protection))
 		return -EINVAL;
@@ -1107,6 +1127,30 @@ vmm_private_protect_locked(struct address_space *space, uint64_t base,
 		    PTE_NX | PTE_SHARED)) != expected_flags ||
 		    (entry & PTE_ADDRESS) != mapping->physical_pages[first_page + i])
 			return -EINVAL;
+		if ((entry & PTE_TEXT) && (protection & VMM_PROT_WRITE))
+			detach = true;
+	}
+	/* Prepare all private copies first. A failed allocation must leave the
+	 * entire range, including its access rights, unchanged. */
+	if (detach) {
+		copies = kheap_alloc(page_count * sizeof(*copies));
+		if (!copies)
+			return -ENOMEM;
+		for (i = 0; i < page_count; i++) {
+			uint64_t *table;
+			unsigned int index;
+			if (!user_leaf_entry(space, base + i * PAGE_SIZE, &table, &index))
+				goto discard;
+			copies[i] = 0;
+			if (!(table[index] & PTE_TEXT))
+				continue;
+			if (!pmm_alloc_page(&copies[i]))
+				goto discard;
+			if (!copy_physical_page(table[index] & PTE_ADDRESS, copies[i])) {
+				(void)pmm_free_page(copies[i]);
+				goto discard;
+			}
+		}
 	}
 	lock_flags = spinlock_lock_irqsave(&address_space_lifecycle_lock);
 	active_on_any_cpu = address_space_active_on_any_cpu(space);
@@ -1124,6 +1168,12 @@ vmm_private_protect_locked(struct address_space *space, uint64_t base,
 		}
 		entry = leaf_table[leaf_index] &
 		    ~(PTE_USER | PTE_WRITE | PTE_NX);
+		if (copies && copies[i]) {
+			uint64_t old = entry & PTE_ADDRESS;
+			entry = (entry & ~(PTE_ADDRESS | PTE_TEXT)) | copies[i];
+			mapping->physical_pages[first_page + i] = copies[i];
+			copies[i] = old;
+		}
 		if (protection != VMM_PROT_NONE)
 			entry |= PTE_USER;
 		if ((protection & VMM_PROT_WRITE) != 0)
@@ -1139,7 +1189,21 @@ vmm_private_protect_locked(struct address_space *space, uint64_t base,
 	if (active_on_any_cpu)
 		shootdown_tlbs(space);
 	spinlock_unlock_irqrestore(&address_space_lifecycle_lock, lock_flags);
+	/* No CPU can still be reading a stale translation now. */
+	if (copies) {
+		for (i = 0; i < page_count; i++)
+			if (copies[i] && !text_page_release(copies[i]))
+				kernel_halt();
+		(void)kheap_free(copies);
+	}
 	return 0;
+
+discard:
+	while (i)
+		if (copies[--i])
+			(void)pmm_free_page(copies[i]);
+	(void)kheap_free(copies);
+	return -ENOMEM;
 }
 
 
@@ -1985,15 +2049,24 @@ clone_user_tables(const struct address_space *source, uint64_t table_physical,
 				flags |= VMM_EXEC;
 			if ((entry & PTE_PCD) != 0)
 				flags |= VMM_UNCACHED;
-			if (!pmm_alloc_page(&copy_physical))
+			if (entry & PTE_TEXT) {
+				copy_physical = entry & PTE_ADDRESS;
+				if (!(entry & PTE_PRIVATE) || (entry & PTE_WRITE) ||
+				    !text_page_retain(copy_physical))
+					return false;
+				flags |= VMM_TEXT;
+			} else if (!pmm_alloc_page(&copy_physical)) {
 				return false;
-			if (!copy_physical_page(entry & PTE_ADDRESS, copy_physical)) {
+			} else if (!copy_physical_page(entry & PTE_ADDRESS, copy_physical)) {
 				(void)pmm_free_page(copy_physical);
 				return false;
 			}
 			if (!vmm_map_page_locked(destination, virtual_address, copy_physical,
 			    flags)) {
-				(void)pmm_free_page(copy_physical);
+				if (entry & PTE_TEXT)
+					(void)text_page_release(copy_physical);
+				else
+					(void)pmm_free_page(copy_physical);
 				return false;
 			}
 			if ((entry & PTE_PRIVATE) != 0 &&
@@ -2033,7 +2106,10 @@ free_user_leaves(uint64_t table_physical, unsigned int level)
 			/* Teardown only accepts spaces inactive on all CPUs. With PCID
 			 * disabled, switching CR3 has invalidated their translations. */
 			__asm__ volatile ("" : : : "memory");
-			if ((entry & PTE_SHARED) == 0 &&
+			if (entry & PTE_TEXT) {
+				if (!text_page_release(entry & PTE_ADDRESS))
+					return false;
+			} else if ((entry & PTE_SHARED) == 0 &&
 			    !pmm_free_page(entry & PTE_ADDRESS))
 				return false;
 		}
@@ -2407,15 +2483,20 @@ vmm_physical_range_mmio_safe(uint64_t physical_address, uint64_t length)
  * NMI shootdown handling only reloads CR3 and acknowledges; it never takes
  * user_lock, so shootdown may complete while another CPU waits for it. */
 int
-vmm_private_map(struct address_space *space,
-	uint64_t size,
-	uint64_t *base_out)
+vmm_private_map(struct address_space *space, uint64_t size, uint64_t *base_out)
+{
+	return vmm_map_library(space, size, NULL, base_out);
+}
+
+int
+vmm_map_library(struct address_space *space, uint64_t size,
+	const uint64_t *text, uint64_t *base_out)
 {
 	if (!initialized || !user_access_space_valid(space))
 		return -EINVAL;
 	struct spinlock *lock = &((struct address_space *)space)->user_lock;
 	uint64_t flags = spinlock_lock_irqsave(lock);
-	int result = vmm_private_map_locked(space, size, base_out);
+	int result = vmm_private_map_locked(space, size, text, base_out);
 	spinlock_unlock_irqrestore(lock, flags);
 	return result;
 }
@@ -2609,6 +2690,8 @@ bool
 vmm_map_page(struct address_space *space, uint64_t virtual_address,
 	uint64_t physical_address, unsigned int flags)
 {
+	if (flags & VMM_TEXT)
+		return false;
 	if ((flags & VMM_USER) == 0)
 		return vmm_map_page_locked(space, virtual_address, physical_address, flags);
 	if (!initialized || !user_access_space_valid(space))

@@ -103,6 +103,9 @@ bool vmm_unmap_shared_object(struct address_space *space, uint64_t base);
 int vmm_shm_create(struct address_space *space, uint64_t size,
 	uint64_t *base_out);
 int vmm_shm_detach(struct address_space *space, uint64_t base);
+/* Nonzero slots hold retained text frames. Ownership transfers only on success. */
+int vmm_map_library(struct address_space *space, uint64_t size,
+	const uint64_t *text, uint64_t *base_out);
 int vmm_private_map(struct address_space *space, uint64_t size,
 	uint64_t *base_out);
 int vmm_private_map_protected(struct address_space *space, uint64_t size,
