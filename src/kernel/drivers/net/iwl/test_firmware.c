@@ -18,6 +18,13 @@ main(int argc, char **argv)
 	fclose(file);
 	struct iwl_firmware fw;
 	assert(iwl_parse_firmware(image, size, &fw));
+	assert(fw.iml_size > 0 && fw.iml + fw.iml_size <= image + size);
+	size_t iml = fw.iml - image - 8;
+	assert(image[iml] == 52);
+	image[iml] = 0;
+	assert(!iwl_parse_firmware(image, size, &fw));
+	image[iml] = 52;
+	assert(iwl_parse_firmware(image, size, &fw));
 	printf("version %u.%08x.%u, LMAC %u UMAC %u paging %u\n",
 	    fw.major, fw.minor, fw.patch, fw.count[0], fw.count[1], fw.count[2]);
 	for (unsigned int r = 0; r < IWL_REGION_COUNT; r++) {

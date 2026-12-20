@@ -5,6 +5,7 @@
 #define IWL_HEADER_SIZE 88U
 #define TLV_SEC_RT 19U
 #define TLV_FW_VERSION 36U
+#define TLV_IML 52U
 #define CPU_SEPARATOR 0xffffccccU
 #define PAGING_SEPARATOR 0xaaaabbbbU
 
@@ -25,6 +26,8 @@ iwl_parse_firmware(const uint8_t *image, size_t size, struct iwl_firmware *fw)
 		fw->count[i] = 0;
 	enum iwl_region region = IWL_LMAC;
 	bool version = false;
+	fw->iml = NULL;
+	fw->iml_size = 0;
 	size_t pos = IWL_HEADER_SIZE;
 	while (pos < size) {
 		if (size - pos < 8)
@@ -44,6 +47,12 @@ iwl_parse_firmware(const uint8_t *image, size_t size, struct iwl_firmware *fw)
 			fw->minor = le32(p + 4);
 			fw->patch = le32(p + 8);
 			version = true;
+		}
+		if (type == TLV_IML) {
+			if (fw->iml || !len || len > 65536U)
+				return false;
+			fw->iml = p;
+			fw->iml_size = len;
 		}
 		if (type != TLV_SEC_RT)
 			continue;
@@ -66,5 +75,5 @@ iwl_parse_firmware(const uint8_t *image, size_t size, struct iwl_firmware *fw)
 		section->data = p + 4;
 		section->size = len - 4;
 	}
-	return version && region == IWL_PAGING && fw->count[IWL_PAGING] != 0;
+	return version && fw->iml && region == IWL_PAGING && fw->count[IWL_PAGING] != 0;
 }

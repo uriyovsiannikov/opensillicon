@@ -19,6 +19,8 @@ struct iwl_section {
 /* Section views borrow the caller's image and are valid only on success. */
 struct iwl_firmware {
 	uint32_t major, minor, patch;
+	const uint8_t *iml;
+	uint32_t iml_size;
 	unsigned int count[IWL_REGION_COUNT];
 	struct iwl_section sections[IWL_REGION_COUNT][IWL_SECTION_LIMIT];
 };

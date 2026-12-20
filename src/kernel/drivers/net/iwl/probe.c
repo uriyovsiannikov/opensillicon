@@ -97,6 +97,8 @@ inspect_firmware(const uint8_t *image, size_t size, void *context)
 	log_register(fw.minor);
 	klog(" patch ");
 	klog_u64(fw.patch);
+	klog(" IML bytes=");
+	klog_u64(fw.iml_size);
 	klog(" sections LMAC=");
 	klog_u64(fw.count[IWL_LMAC]);
 	klog(" UMAC=");
