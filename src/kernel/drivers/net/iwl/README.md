@@ -16,14 +16,6 @@ resources and logs the version and runtime section counts. This checks
 structure only. It does not authenticate the firmware, upload it to the
 radio or create an interface.
 
-Run the PCI and MMIO mock test from the project root with
-
-```sh
-cc -Wall -Wextra -Werror -Isrc/include src/kernel/drivers/net/iwl/probe.c \
-    src/kernel/drivers/net/iwl/firmware.c src/kernel/drivers/net/iwl/test_probe.c -o src/build/test_iwl
-src/build/test_iwl
-```
-
 ## Optional firmware in the root image
 
 Set `IWL_FW_DIR` to a directory with the uncompressed Intel firmware and
@@ -50,7 +42,8 @@ src/build/test_iwl_fw src/build/iwl-fw/iwlwifi-bz-b0-hr-b0-100.ucode
 ```
 
 `make iwl-check IWL_FW_DIR=src/build/iwl-fw` runs the probe and parser
-tests and mounts the built root image in a host test. It reads the
+tests, exercises the module with valid firmware under unavailable, failing and
+working DMA configurations, and mounts the built root image in a host test. It reads the
 firmware through the kernel driver API and compares every byte with
 the local source file.
 

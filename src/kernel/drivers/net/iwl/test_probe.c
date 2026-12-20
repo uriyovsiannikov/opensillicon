@@ -3,21 +3,12 @@
 #include <string.h>
 #include "kernel/driver_api.h"
 
-/* Invalid firmware must never reach DMA. */
-bool dma_identity_addressing_available(void) { return true; }
-bool iwl_stage_prepare(struct iwl_stage *stage, const struct iwl_firmware *fw)
-{
-	(void)stage;
-	(void)fw;
-	assert(false);
-	return false;
-}
-bool iwl_stage_release(struct iwl_stage *stage)
-{
-	(void)stage;
-	assert(false);
-	return false;
-}
+#include <stdio.h>
+#include <stdlib.h>
+#include "test_memory.h"
+
+static uint8_t *image;
+static size_t image_size;
 
 int module_init(void);
 
@@ -41,6 +32,8 @@ bool kernel_driver_firmware(const char *name, driver_firmware_consumer consume,
 {
 	assert(strcmp(name, IWL_FW_NAME) == 0 && releases == claims);
 	requests++;
+	if (image)
+		return consume(image, image_size, context);
 	return consume((const uint8_t *)"bad", 3, context);
 }
 
@@ -112,8 +105,9 @@ bool pci_device_release(struct pci_device_lease *d)
 	return true;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	assert(argc == 2);
 	subsystem++;
 	assert(module_init() != 0);
 	subsystem--;
@@ -134,4 +128,28 @@ int main(void)
 	assert(requests == 1 && strstr(log_text, "invalid or unsupported"));
 	csr[0x28 / 4] = UINT32_MAX;
 	assert(module_init() != 0 && releases == 3 && unmaps == 2 && requests == 1);
+
+	csr[0x28 / 4] = 0x461;
+	FILE *file = fopen(argv[1], "rb");
+	assert(file && fseek(file, 0, SEEK_END) == 0);
+	long length = ftell(file);
+	assert(length > 0);
+	rewind(file);
+	image_size = (size_t)length;
+	image = malloc(image_size);
+	assert(image && fread(image, 1, image_size, file) == image_size);
+	fclose(file);
+	assert(module_init() == 0 && strstr(log_text, "DMA unavailable"));
+	struct dma_boot_contract contract = {
+		.requested_revision_honored = true,
+		.loaded_base_revision = DMA_REQUIRED_LIMINE_BASE_REVISION
+	};
+	assert(dma_init(&contract));
+	fail_at = 2;
+	assert(module_init() == 0 && strstr(log_text, "could not prepare"));
+	assert(!live && next == 4096);
+	fail_at = 4;
+	assert(module_init() == 0 && strstr(log_text, "DMA prepared and released"));
+	assert(!live && next == 4096 && releases == claims);
+	free(image);
 }
