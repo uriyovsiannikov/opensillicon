@@ -20,6 +20,7 @@
 #define MADT_LOCAL_APIC_NMI 4U
 #define MADT_LOCAL_APIC_ADDRESS_OVERRIDE 5U
 #define MADT_LOCAL_X2APIC 9U
+#define MADT_LOCAL_X2APIC_NMI 10U
 #define MCFG_HEADER_SIZE 44U
 #define PAGE_SIZE 4096ULL
 #define ACPI_MAP_BASE (2ULL * 1024ULL * 1024ULL)
@@ -146,8 +147,16 @@ acpi_parse_madt(const void *table, size_t table_size,
 				return -ACPI_EINVAL;
 			parsed.lapic_address = read_u64(record + 4);
 			break;
+		/* Limine supplies the active CPU topology. Firmware may also
+		 * list disabled CPU slots, which do not consume SMP slots. */
 		case MADT_LOCAL_X2APIC:
-			return -ACPI_EINVAL;
+			if (record_length != sizeof(ACPI_MADT_LOCAL_X2APIC))
+				return -ACPI_EINVAL;
+			break;
+		case MADT_LOCAL_X2APIC_NMI:
+			if (record_length != sizeof(ACPI_MADT_LOCAL_X2APIC_NMI))
+				return -ACPI_EINVAL;
+			break;
 		default:
 			break;
 		}
@@ -260,10 +269,15 @@ acpi_init(uint64_t root_pointer, struct acpi_madt_info *info)
 		return false;
 	}
 	status = AcpiGetTable("APIC", 1, &table);
-	if (ACPI_FAILURE(status) || table == NULL ||
-	    acpi_parse_madt(table, table->Length, &parsed) != 0) {
-		klog("acpi: APIC lookup/parse failed: ");
+	if (ACPI_FAILURE(status) || table == NULL) {
+		klog("acpi: MADT lookup failed, ACPICA status ");
 		klog_u64(status);
+		klog("\n");
+		return false;
+	}
+	if (acpi_parse_madt(table, table->Length, &parsed) != 0) {
+		klog("acpi: invalid MADT, bytes ");
+		klog_u64(table->Length);
 		klog("\n");
 		return false;
 	}
