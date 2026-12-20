@@ -81,11 +81,15 @@ $(NCURSES_ARCHIVE): $(NANO_NCURSES_TARBALL) $(NANO_DIR)/build-ncurses.sh \
 # Optional CA for a private HTTPS package repository.
 PKG_CA_CERT ?=
 
+# Optional local directory with the uncompressed Intel image and its notice.
+IWL_FW_DIR ?=
+IWL_FW_FILES = $(if $(IWL_FW_DIR),$(addprefix $(IWL_FW_DIR)/,iwlwifi-bz-b0-hr-b0-100.ucode LICENCE.iwlwifi_firmware))
+
 SERVICE_CONFIGS ?= $(wildcard src/user/init/*.conf)
 
 ROOT_PAYLOAD = $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 		src/limine/BOOTX64.EFI $(BUILD_DIR)/init.elf $(BUILD_DIR)/shell.elf \
-		$(MODULE_OBJECTS) \
+		$(MODULE_OBJECTS) $(IWL_FW_FILES) \
 		$(SERVICE_CONFIGS) $(PKG_CA_CERT) $(BUILD_DIR)/coreutils/svctl.elf $(BUILD_DIR)/scinstall/scinstall.elf \
 		src/user/thirdparty/mbedtls/opensillicon/ca-certificates.crt \
 		$(COREUTILS_ELFS)
@@ -93,7 +97,14 @@ ROOT_PAYLOAD = $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 LIVE_ROOT_RESERVE_MIB ?= 128
 ROOT_RESERVE_MIB ?= 256
 ROOT_INODES ?= 1024
-$(sort $(ROOT_IMAGE) $(LIVE_ROOT_IMAGE)): $(ROOT_PAYLOAD) $(BUILD_DIR)/populate_root \
+# Rebuild when switching between images with and without local firmware.
+.PHONY: check-iwl-config
+check-iwl-config:
+
+$(BUILD_DIR)/iwl-config: check-iwl-config | $(BUILD_DIR)
+	@printf '%s\n' '$(IWL_FW_DIR)' | cmp -s - $@ || printf '%s\n' '$(IWL_FW_DIR)' > $@
+
+$(sort $(ROOT_IMAGE) $(LIVE_ROOT_IMAGE)): $(BUILD_DIR)/iwl-config $(ROOT_PAYLOAD) $(BUILD_DIR)/populate_root \
 		src/user/Makefile src/tools/packers/mksilliconfs.py | $(BUILD_DIR)
 	@set -eu; image_tmp=$$(mktemp '$@.tmp.XXXXXX'); \
 	trap 'rm -f "$$image_tmp"' EXIT HUP INT TERM; \
@@ -104,6 +115,7 @@ $(sort $(ROOT_IMAGE) $(LIVE_ROOT_IMAGE)): $(ROOT_PAYLOAD) $(BUILD_DIR)/populate_
 		$(BUILD_DIR)/shell.elf \
 		$(if $(PKG_CA_CERT),--pkg-ca '$(PKG_CA_CERT)') \
 		--boot-files src/limine/BOOTX64.EFI $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
+		$(if $(IWL_FW_FILES),--iwl-firmware $(IWL_FW_FILES)) \
 		$(foreach module,$(MODULE_OBJECTS),--module $(module)) \
 		--svctl $(BUILD_DIR)/coreutils/svctl.elf --scinstall $(BUILD_DIR)/scinstall/scinstall.elf \
 		$(foreach config,$(SERVICE_CONFIGS),--service '$(config)') --coreutils $(COREUTILS_ELFS); \

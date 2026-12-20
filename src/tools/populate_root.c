@@ -137,6 +137,7 @@ main(int argc, char **argv)
 	const char *nano_path = NULL;
 	const char *htop_path = NULL;
 	const char *pkg_ca_path = NULL;
+	const char *iwl_image = NULL, *iwl_notice = NULL;
 	const char *svctl_path = NULL;
 	const char *scinstall_path = NULL;
 	const char *boot_files[3] = {NULL, NULL, NULL};
@@ -148,7 +149,7 @@ main(int argc, char **argv)
 
 	if (argc < 4) {
 		fprintf(stderr,
-		    "usage: %s image init-elf shell-elf [--nano elf] [--htop elf] [--pkg-ca file.pem] [--svctl elf] [--scinstall elf] [--service file.conf] [--boot-files loader kernel initramfs] [--module file.ko] [--coreutils coreutils...]\n",
+		    "usage: %s image init-elf shell-elf [--nano elf] [--htop elf] [--pkg-ca file.pem] [--svctl elf] [--scinstall elf] [--service file.conf] [--boot-files loader kernel initramfs] [--iwl-firmware image notice] [--module file.ko] [--coreutils coreutils...]\n",
 		    argv[0]);
 		return 2;
 	}
@@ -171,6 +172,11 @@ main(int argc, char **argv)
 				return 2;
 			for (unsigned i = 0; i < 3; i++)
 				boot_files[i] = argv[++arg];
+		} else if (strcmp(argv[arg], "--iwl-firmware") == 0 &&
+		    arg + 2 < argc) {
+			if (iwl_image != NULL) return 2;
+			iwl_image = argv[++arg];
+			iwl_notice = argv[++arg];
 		} else if (strcmp(argv[arg], "--module") == 0 &&
 		    arg + 1 < argc) {
 			if (module_count == 32) return 2;
@@ -271,13 +277,23 @@ main(int argc, char **argv)
 			return 1;
 		}
 	}
-	if (module_count != 0 || boot_files[0] != NULL) {
+	if (module_count != 0 || boot_files[0] != NULL || iwl_image != NULL) {
 		if ((error = add_directory("/boot", 0755)) != 0) {
 			fprintf(stderr,
 			    "boot directory population failed: %d\n", error);
 			fclose(image);
 			return 1;
 		}
+	}
+	if (iwl_image != NULL &&
+	    ((error = add_directory("/boot/firmware", 0755)) != 0 ||
+	    (error = add_file("/boot/firmware/iwlwifi-bz-b0-hr-b0-100.ucode",
+	    iwl_image, 0644)) != 0 ||
+	    (error = add_file("/boot/firmware/LICENCE.iwlwifi_firmware",
+	    iwl_notice, 0644)) != 0)) {
+		fprintf(stderr, "Intel firmware population failed: %d\n", error);
+		fclose(image);
+		return 1;
 	}
 	if (module_count != 0) {
 		if ((error = add_directory("/boot/modules", 0755)) != 0) {

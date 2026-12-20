@@ -20,3 +20,18 @@ cc -Wall -Wextra -Werror -Isrc/include src/kernel/drivers/net/iwl/probe.c \
     src/kernel/drivers/net/iwl/test_probe.c -o src/build/test_iwl
 src/build/test_iwl
 ```
+
+## Optional firmware in the root image
+
+Set `IWL_FW_DIR` to a directory with the uncompressed Intel firmware and
+its license. Use the same variable for `make live-iso` or `make run`.
+A plain `make root` omits both files. Example for Arch Linux with
+linux-firmware-intel and zstd installed
+
+```sh
+mkdir -p src/build/iwl-fw
+fw=iwlwifi-bz-b0-hr-b0-100.ucode
+zstd -dc "/usr/lib/firmware/intel/iwlwifi/$fw.zst" > "src/build/iwl-fw/$fw"
+cp /usr/share/licenses/linux-firmware-intel/LICENCE.iwlwifi_firmware src/build/iwl-fw/
+make root IWL_FW_DIR=src/build/iwl-fw
+```
