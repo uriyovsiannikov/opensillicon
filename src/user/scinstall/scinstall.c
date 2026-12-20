@@ -325,7 +325,8 @@ main(int argc, char **argv)
 	struct os_disk_partinfo original;
 	char model[41] = {0}, ident[256] = {0};
 	struct gpt_layout plan = {0};
-	struct dual_targets targets;
+	struct dual_targets targets = {0};
+	char arch_id[37];
 	char root_path[40], esp_path[40], inode_text[16], uuid[37];
 	struct sfs_layout fsplan;
 	struct install_tree tree = {0};
@@ -360,7 +361,10 @@ main(int argc, char **argv)
 	if (dual) {
 		stage = "EFI partition preflight";
 		uuid_format(targets.root.uuid, uuid);
-		char *check[] = {"/bin/installboot", "-N", "-r", uuid, esp_path, NULL};
+		if (targets.arch_count == 1)
+			uuid_format(targets.arch_uuid, arch_id);
+		char *check[] = {"/bin/installboot", "-N", "-r", uuid, esp_path,
+		    targets.arch_count == 1 ? "--arch-esp" : NULL, arch_id, NULL};
 		error = run(check);
 		if (error)
 			goto failed;
@@ -400,6 +404,10 @@ main(int argc, char **argv)
 	note("Target: %s | %s | serial=%s | %llu bytes\n", path, model, ident,
 	    (unsigned long long)d.io.bytes);
 	if (dual) {
+		if (targets.arch_count == 1)
+			note("Limine: OpenSillicon + Arch Linux\n");
+		else
+			note("Arch Linux entry skipped: %u matching EFI partitions.\n", targets.arch_count);
 		note("Keep GPT and all other partitions.\n");
 		note("Format EFI: %s (%llu MiB)\n", esp_path,
 		    (unsigned long long)(targets.esp.media_bytes >> 20));
@@ -524,7 +532,8 @@ main(int argc, char **argv)
 		if (error)
 			goto failed;
 	}
-	char *boot[] = {"/bin/installboot", "-F", "-r", uuid, esp_path, NULL};
+	char *boot[] = {"/bin/installboot", "-F", "-r", uuid, esp_path,
+	    targets.arch_count == 1 ? "--arch-esp" : NULL, arch_id, NULL};
 	error = run(boot);
 	if (error)
 		goto failed;
