@@ -22,7 +22,8 @@ struct object {
 	Elf64_Dyn *dyn;
 	Addr tags[DT_NUM];
 	Elf64_Sym *symbols;
-	uint32_t nsyms;
+	uint32_t nsyms, nbuckets;
+	const uint32_t *buckets, *chains;
 	const char *strings;
 	int visited;
 };
@@ -150,10 +151,18 @@ static void parse(struct object *o)
 		}
 	}
 	Addr *t = o->tags;
+	if ((t[DT_RELASZ] && t[DT_RELAENT] != sizeof(Elf64_Rela)) ||
+	    (t[DT_PLTRELSZ] && t[DT_PLTREL] != DT_RELA))
+		fail("invalid RELA format");
 	if (!t[DT_HASH] || !t[DT_STRSZ] || t[DT_SYMENT] != sizeof(Elf64_Sym))
 		fail("missing ELF hash or symbol table");
 	uint32_t *hash = checked(o,t[DT_HASH],8,PF_R);
+	o->nbuckets = hash[0];
 	o->nsyms = hash[1];
+	if (!o->nbuckets || !o->nsyms) fail("empty ELF hash");
+	checked(o,t[DT_HASH],(2UL+o->nbuckets+o->nsyms)*sizeof *hash,PF_R);
+	o->buckets = hash+2;
+	o->chains = o->buckets+o->nbuckets;
 	o->symbols = checked(o,t[DT_SYMTAB],o->nsyms*sizeof(Elf64_Sym),PF_R);
 	o->strings = checked(o,t[DT_STRTAB],t[DT_STRSZ],PF_R);
 	if (o->strings[t[DT_STRSZ]-1]) fail("unterminated string table");
@@ -171,11 +180,26 @@ static struct object *find(const char *name)
 	return o;
 }
 
+/* DT_HASH uses the ELF SysV hash even when DT_GNU_HASH is also present. */
+static uint32_t elf_hash(const char *name)
+{
+	uint32_t h = 0;
+	while (*name) {
+		h = (h << 4) + (unsigned char)*name++;
+		uint32_t top = h & 0xf0000000U;
+		h = (h ^ (top >> 24)) & ~top;
+	}
+	return h;
+}
+
 static Addr lookup(const char *name, size_t first, size_t last, size_t bytes)
 {
+	uint32_t hash = elf_hash(name);
 	for (size_t i = first; i < last; i++) {
 		struct object *o = objects+i;
-		for (size_t j = 1; j < o->nsyms; j++) {
+		uint32_t left = o->nsyms;
+		for (uint32_t j = o->buckets[hash % o->nbuckets]; j; j = o->chains[j]) {
+			if (j >= o->nsyms || !left--) fail("invalid ELF hash chain");
 			Elf64_Sym *s = o->symbols+j;
 			if (!s->st_shndx || ELF64_ST_BIND(s->st_info) == STB_LOCAL ||
 			    (s->st_other & 3) == STV_HIDDEN || !equal(name,string(o,s->st_name)))
@@ -205,7 +229,13 @@ static void relocate(struct object *o, Addr table, size_t size)
 			continue;
 		}
 		const char *name = string(o,s->st_name);
-		Addr value = lookup(name,copy,total,copy ? s->st_size : 0);
+		Addr value;
+		if (copy && o != objects) fail("COPY in shared object");
+		if (!copy && s->st_shndx && (ELF64_ST_BIND(s->st_info) == STB_LOCAL ||
+		    (s->st_other & 3) != STV_DEFAULT))
+			value = (s->st_shndx == SHN_ABS ? 0 : o->base)+s->st_value;
+		else
+			value = lookup(name,copy,total,copy ? s->st_size : 0);
 		if (!value && (copy || ELF64_ST_BIND(s->st_info) != STB_WEAK)) fail(name);
 		if (copy) {
 			for (size_t k = 0; k < s->st_size; k++)
@@ -247,6 +277,7 @@ static void array(struct object *o, int tag, int size, int reverse)
 {
 	size_t bytes = o->tags[size];
 	if (!bytes) return;
+	if (bytes % sizeof(hook)) fail("bad constructor array");
 	hook *a = checked(o,o->tags[tag],bytes,PF_R);
 	size_t n = bytes/sizeof *a;
 	for (size_t i = 0; i < n; i++) a[reverse ? n-1-i : i]();
