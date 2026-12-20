@@ -28,7 +28,7 @@ LIBZ_ARCHIVE := $(LIBZ_BUILD_DIR)/libz.a
 LIBFONTENC_ARCHIVE := $(LIBFONTENC_BUILD_DIR)/libfontenc.a
 LIBXFONT_ARCHIVE := $(LIBXFONT_BUILD_DIR)/libXfont.a
 LIBC_CFLAGS := -D_GNU_SOURCE= -std=c11 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
-	-fno-pic -fno-pie -m64 -mno-red-zone \
+	-fPIC -m64 -mno-red-zone \
 	-Wall -Wextra -Werror -nostdinc -Isrc/include -isystem src/build/musl/sysroot/include -Isrc/user/thirdparty/musl/opensillicon/overlay \
 	-isystem $(shell $(CC) -print-file-name=include)
 

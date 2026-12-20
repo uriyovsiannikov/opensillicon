@@ -27,20 +27,20 @@ $(BUILD_DIR)/service.o: src/user/init/service.c src/user/init/service.h \
 $(BUILD_DIR)/doas.o: src/user/doas/doas.c | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/doas.elf: $(BUILD_DIR)/doas.o $(LIBC_BUILD_DIR)/crt1.o \
-		$(LIBC_ARCHIVE) src/user/c_linker.ld
+$(BUILD_DIR)/coreutils/doas.elf: $(BUILD_DIR)/doas.o $(DYNAMIC_CRT) \
+		$(SHARED_LIBC) src/user/Makefile
 	mkdir -p $(@D)
-	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/doas.o $(LIBC_ARCHIVE) -o $@
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(BUILD_DIR)/doas.o $(SHARED_LIBC) -o $@
 
 $(BUILD_DIR)/svctl.o: src/user/init/svctl.c src/user/init/service.h | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/svctl.elf: $(BUILD_DIR)/svctl.o $(LIBC_BUILD_DIR)/crt1.o \
-		$(LIBC_ARCHIVE) src/user/c_linker.ld
+$(BUILD_DIR)/coreutils/svctl.elf: $(BUILD_DIR)/svctl.o $(DYNAMIC_CRT) \
+		$(SHARED_LIBC) src/user/Makefile
 	mkdir -p $(@D)
-	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/svctl.o $(LIBC_ARCHIVE) -o $@
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(BUILD_DIR)/svctl.o $(SHARED_LIBC) -o $@
 
 $(BUILD_DIR)/user_shell.o: src/user/shell/shell.c src/include/abi/exec.h $(LIBC_ARCHIVE) | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -Isrc/user -c $< -o $@
@@ -52,32 +52,37 @@ $(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .o,$(DEVICECONF_COREUTILS) devic
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .elf,$(DEVICECONF_COREUTILS))): $(BUILD_DIR)/coreutils/%.elf: $(BUILD_DIR)/coreutils/%.o $(BUILD_DIR)/coreutils/deviceconf.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $< $(BUILD_DIR)/coreutils/deviceconf.o $(LIBC_ARCHIVE) -lgcc -o $@
+$(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .elf,$(DEVICECONF_COREUTILS))): $(BUILD_DIR)/coreutils/%.elf: $(BUILD_DIR)/coreutils/%.o $(BUILD_DIR)/coreutils/deviceconf.o $(DYNAMIC_CRT) $(SHARED_LIBC) src/user/Makefile
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) $< $(BUILD_DIR)/coreutils/deviceconf.o $(SHARED_LIBC) -lgcc -o $@
 
 $(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .o,$(POSIX_COREUTILS))): $(BUILD_DIR)/coreutils/%.o: src/user/coreutils/%.c $(LIBC_ARCHIVE) src/user/Makefile
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .elf,$(POSIX_COREUTILS))): $(BUILD_DIR)/coreutils/%.elf: $(BUILD_DIR)/coreutils/%.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $< $(LIBC_ARCHIVE) -lgcc -o $@
+$(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .elf,$(POSIX_COREUTILS))): $(BUILD_DIR)/coreutils/%.elf: $(BUILD_DIR)/coreutils/%.o $(DYNAMIC_CRT) $(SHARED_LIBC) src/user/Makefile
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) $< $(SHARED_LIBC) -lgcc -o $@
 
 $(BUILD_DIR)/coreutils/fetch.o: src/tools/pkg/repo/_src/fetch/fetch.c $(LIBC_ARCHIVE) src/user/Makefile | $(BUILD_DIR)
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/fetch.elf: $(BUILD_DIR)/coreutils/fetch.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(BUILD_DIR)/coreutils/fetch.o $(LIBC_ARCHIVE) -lgcc -o $@
+$(BUILD_DIR)/coreutils/fetch.elf: $(BUILD_DIR)/coreutils/fetch.o $(DYNAMIC_CRT) $(SHARED_LIBC) src/user/Makefile
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) $(BUILD_DIR)/coreutils/fetch.o $(SHARED_LIBC) -lgcc -o $@
 
 $(BUILD_DIR)/init.elf: $(LIBC_BUILD_DIR)/crt1.o \
         $(BUILD_DIR)/user_init.o $(BUILD_DIR)/service.o $(LIBC_ARCHIVE) src/user/c_linker.ld
 	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o \
 		$(BUILD_DIR)/user_init.o $(BUILD_DIR)/service.o $(LIBC_ARCHIVE) -o $@
 
-$(BUILD_DIR)/shell.elf: $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) \
-		$(BUILD_DIR)/user_shell.o src/user/c_linker.ld
-	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/user_shell.o $(LIBC_ARCHIVE) -o $@
+$(BUILD_DIR)/shell.elf: $(DYNAMIC_CRT) $(SHARED_LIBC) \
+		$(BUILD_DIR)/user_shell.o src/user/Makefile
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(BUILD_DIR)/user_shell.o $(SHARED_LIBC) -o $@
+
+$(BUILD_DIR)/rescue-sh.elf: $(BUILD_DIR)/user_shell.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
+	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $< $(LIBC_ARCHIVE) -o $@
+
+RUNTIME_FILES := $(RTLD) $(SHARED_LIBC) $(BUILD_DIR)/rescue-sh.elf
 
 $(BUILD_DIR)/populate_root: src/tools/populate_root.c src/kernel/fs/vfs/vfs.c \
 		src/kernel/fs/silliconfs/silliconfs.c src/kernel/proc/fd.c src/include/kernel/vfs.h \
@@ -105,7 +110,7 @@ IWL_FW_FILES = $(if $(IWL_FW_DIR),$(addprefix $(IWL_FW_DIR)/,iwlwifi-bz-b0-hr-b0
 
 SERVICE_CONFIGS ?= $(wildcard src/user/init/*.conf)
 
-ROOT_PAYLOAD = $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
+ROOT_PAYLOAD = $(RUNTIME_FILES) $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 		src/limine/BOOTX64.EFI $(BUILD_DIR)/init.elf $(BUILD_DIR)/shell.elf \
 		$(MODULE_OBJECTS) $(IWL_FW_FILES) \
 		$(SERVICE_CONFIGS) $(PKG_CA_CERT) $(BUILD_DIR)/coreutils/svctl.elf $(BUILD_DIR)/scinstall/scinstall.elf \
@@ -130,7 +135,7 @@ $(sort $(ROOT_IMAGE) $(LIVE_ROOT_IMAGE)): $(BUILD_DIR)/iwl-config $(ROOT_PAYLOAD
 		--reserve-mib $(if $(filter $(LIVE_ROOT_IMAGE),$@),$(LIVE_ROOT_RESERVE_MIB),$(ROOT_RESERVE_MIB)) \
 		--size-from $(foreach file,$(ROOT_PAYLOAD),'$(file)'); \
 	$(BUILD_DIR)/populate_root "$$image_tmp" $(BUILD_DIR)/init.elf \
-		$(BUILD_DIR)/shell.elf \
+		$(BUILD_DIR)/shell.elf --runtime $(RUNTIME_FILES) \
 		$(if $(PKG_CA_CERT),--pkg-ca '$(PKG_CA_CERT)') \
 		--boot-files src/limine/BOOTX64.EFI $(BUILD_DIR)/kernel-boot.elf $(BUILD_DIR)/initramfs.cpio \
 		$(if $(IWL_FW_FILES),--iwl-firmware $(IWL_FW_FILES)) \

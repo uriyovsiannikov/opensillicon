@@ -759,12 +759,11 @@ $(BUILD_DIR)/pkg/%.o: $(PKG_DIR)/%.c $(PKG_HEADERS) src/mk/common.mk
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) $(PKG_TLS_FLAGS) -MMD -MP -I$(PKG_DIR) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/pkg.elf: $(PKG_OBJECTS) $(LIBC_BUILD_DIR)/crt1.o \
-		$(LIBC_ARCHIVE) $(BUILD_DIR)/mbedtls/.pkg-ready src/user/c_linker.ld
+$(BUILD_DIR)/coreutils/pkg.elf: $(PKG_OBJECTS) $(DYNAMIC_CRT) \
+		$(SHARED_LIBC) $(BUILD_DIR)/mbedtls/.pkg-ready src/user/Makefile
 	mkdir -p $(@D)
-	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
-		$(PKG_OBJECTS) -Wl,--start-group $(PKG_TLS_LIBS) $(LIBC_ARCHIVE) \
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(PKG_OBJECTS) -Wl,--start-group $(PKG_TLS_LIBS) $(SHARED_LIBC) \
 		-Wl,--end-group -lgcc -o $@
 
 $(BUILD_DIR)/pkg/pkg-host: $(PKG_CLIENT) $(PKG_HEADERS) $(BUILD_DIR)/mbedtls-host/.pkg-ready

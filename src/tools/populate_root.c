@@ -131,6 +131,7 @@ main(int argc, char **argv)
 	struct vnode *root = NULL;
 	FILE *image;
 	int error;
+	char **runtime = NULL;
 	int coreutils_start = 0;
 	int coreutils_count = 0;
 	const char *libc_path = NULL;
@@ -149,7 +150,7 @@ main(int argc, char **argv)
 
 	if (argc < 4) {
 		fprintf(stderr,
-		    "usage: %s image init-elf shell-elf [--nano elf] [--htop elf] [--pkg-ca file.pem] [--svctl elf] [--scinstall elf] [--service file.conf] [--boot-files loader kernel initramfs] [--iwl-firmware image notice] [--module file.ko] [--coreutils coreutils...]\n",
+		    "usage: %s image init-elf shell-elf [--runtime rtld libc rescue-sh] [--nano elf] [--htop elf] [--pkg-ca file.pem] [--svctl elf] [--scinstall elf] [--service file.conf] [--boot-files loader kernel initramfs] [--iwl-firmware image notice] [--module file.ko] [--coreutils coreutils...]\n",
 		    argv[0]);
 		return 2;
 	}
@@ -172,6 +173,10 @@ main(int argc, char **argv)
 				return 2;
 			for (unsigned i = 0; i < 3; i++)
 				boot_files[i] = argv[++arg];
+		} else if (!strcmp(argv[arg], "--runtime") && arg + 3 < argc) {
+			if (runtime) return 2;
+			runtime = &argv[arg + 1];
+			arg += 3;
 		} else if (strcmp(argv[arg], "--iwl-firmware") == 0 &&
 		    arg + 2 < argc) {
 			if (iwl_image != NULL) return 2;
@@ -242,6 +247,20 @@ main(int argc, char **argv)
 	    (error = add_file("/sbin/init", argv[2], 0755)) != 0 ||
 	    (error = add_file("/bin/sh", argv[3], 0755)) != 0) {
 		fprintf(stderr, "SilliconFS population failed: %d\n", error);
+		fclose(image);
+		return 1;
+	}
+	if (runtime &&
+	    ((error = add_directory("/libexec", 0755)) ||
+	    (error = add_directory("/lib", 0755)) ||
+	    (error = add_directory("/usr/lib", 0755)) ||
+	    (error = add_directory("/usr/local", 0755)) ||
+	    (error = add_directory("/usr/local/lib", 0755)) ||
+	    (error = add_directory("/rescue", 0755)) ||
+	    (error = add_file("/libexec/ld-opensillicon.so.1", runtime[0], 0755)) ||
+	    (error = add_file("/lib/libc.so.1", runtime[1], 0644)) ||
+	    (error = add_file("/rescue/sh", runtime[2], 0755)))) {
+		fprintf(stderr, "runtime installation failed: %d\n", error);
 		fclose(image);
 		return 1;
 	}
