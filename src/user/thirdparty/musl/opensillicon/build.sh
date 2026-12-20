@@ -9,6 +9,8 @@ exec 9>"$build/.build.lock"
 flock 9
 # Preserve timestamps so repeated builds remain incremental.
 tar -C "$source" --exclude=./opensillicon -cf - . | tar -C "$build/source" -xf -
+# In shared libc _DYNAMIC belongs to libc, not the main TLS image.
+sed -i 's/if (phdr->p_type == PT_DYNAMIC/if (!aux[AT_BASE] \&\& phdr->p_type == PT_DYNAMIC/' "$build/source/src/env/__init_tls.c"
 cp -p "$port/include/sys/icmp.h" "$build/source/include/sys/icmp.h"
 cp -p "$port/include/sys/opensillicon.h" "$build/source/include/sys/opensillicon.h"
 cp -p "$port/include/sys/sysctl.h" "$build/source/include/sys/sysctl.h"
