@@ -66,6 +66,29 @@ main(void)
 	assert(!memcmp(menu, config, n));
 	assert(!esp_update_boot(&io, files, files, root));
 	assert(!memcmp(menu, config, n) && esp_matches_root(&io, root));
-	menu[n - 2] ^= 1;
+	/* Move the second menu sector from cluster 8 to cluster 100. */
+	assert(n < 1024);
+	uint8_t *tail = disk + (layout.data_start + 98) * 512;
+	memcpy(tail, menu + 512, 512);
+	memset(menu + 512, 0, 512);
+	for (unsigned i = 0; i < 2; i++) {
+		uint8_t *fat = disk + (32 + i * layout.fat_sectors) * 512;
+		storage_le32(fat + 7 * 4, 100);
+		storage_le32(fat + 8 * 4, 0);
+		storage_le32(fat + 100 * 4, 0x0fffffff);
+	}
+	assert(esp_matches_root(&io, root));
+	tail[n - 512 - 2] ^= 1;
 	assert(!esp_matches_root(&io, root));
+
+	targets.count = ESP_ENTRY_MAX;
+	for (unsigned i = 0; i < targets.count; i++) {
+		char *path = targets.entries[i].path;
+		memcpy(targets.entries[i].uuid, other, 16);
+		memcpy(path, "/EFI/", 5);
+		memset(path + 5, 'a' + i, ESP_PATH_MAX - 9);
+		strcpy(path + ESP_PATH_MAX - 4, ".efi");
+	}
+	n = esp_limine_config(config, sizeof(config), root, &targets);
+	assert(n > 0 && esp_config_matches((uint8_t *)config, n, root));
 }
