@@ -61,3 +61,13 @@ include src/user/thirdparty/musl/opensillicon/Makefile
 nvme-check: check-ovmf iso $(ROOT_IMAGE)
 	python3 src/tools/check_nvme.py "$(QEMU)" "$(QEMU_CPU)" "$(OVMF_CODE)" \
 		"$(BUILD_DIR)/opensillicon.iso" "$(ROOT_IMAGE)"
+
+OVMF_VARS ?= $(subst OVMF_CODE,OVMF_VARS,$(OVMF_CODE))
+.PHONY: dual-check
+dual-check: check-ovmf live-iso
+	$(CC) -std=c11 -Wall -Wextra -Werror -Isrc/include src/user/storage/test_esp.c \
+		src/user/storage/esp.c src/user/storage/esp_update.c src/user/storage/encoding.c \
+		-o $(BUILD_DIR)/test_esp
+	$(BUILD_DIR)/test_esp
+	python3 src/tools/check_dual.py "$(QEMU)" "$(OVMF_CODE)" \
+		"$(BUILD_DIR)/opensillicon-live.iso" "$(OVMF_VARS)"
