@@ -12,8 +12,9 @@ def check(sector, work, cpus=1, mode=None):
     disk = work / "disk.img"
     shutil.copyfile(root, disk)
     serial = work / "serial.log"
+    machine = "q35,pit=off" if mode == "x2apic" else "q35"
     command = [
-        qemu, "-machine", "q35", "-cpu", cpu, "-m", "1024M",
+        qemu, "-machine", machine, "-cpu", cpu, "-m", "1024M",
         "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf}",
         "-cdrom", iso, "-drive", f"file={disk},if=none,id=d,format=raw",
         "-device", f"nvme,drive=d,serial=OSTEST,logical_block_size={sector},"
@@ -44,6 +45,15 @@ def check(sector, work, cpus=1, mode=None):
         markers = [b"disk root selected: nvme0n1", f"bytes/sector={sector}".encode()]
         if mode:
             markers.extend([f"{mode} ready".encode(), f"cpus {cpus} online {cpus};".encode()])
+        if mode == "x2apic":
+            # Limit the check to the boot log. The on-disk kernel also
+            # contains both calibration log strings in its read-only data.
+            start = data.find(b"\nx2apic ready\n")
+            log = data[start:start + 512]
+            if (start < 0 or b"timer: calibrating LAPIC against TSC\n" not in log
+                    or b"timer: calibrating LAPIC against PIT\n" in log
+                    or b"scheduler timer ready\n" not in log):
+                raise RuntimeError(f"unexpected timer initialization: {log!r}")
         for marker in markers:
             if data.find(marker) < 0:
                 raise RuntimeError(f"missing boot log entry {marker!r}")
