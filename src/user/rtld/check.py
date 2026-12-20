@@ -2,8 +2,21 @@
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import time
+
+def executable_pages(path):
+    data = path.read_bytes()
+    phoff, = struct.unpack_from("<Q", data, 32)
+    size, count = struct.unpack_from("<HH", data, 54)
+    pages = 0
+    for i in range(count):
+        kind, flags, offset, addr, phys, length = struct.unpack_from("<IIQQQQ", data, phoff + i*size)
+        if kind == 1 and flags & 1 and length:
+            pages += ((addr % 4096) + length + 4095) // 4096
+    return pages
+
 
 build = Path(os.environ["BUILD_DIR"])
 out = build / "rtld-check"
@@ -30,7 +43,7 @@ subprocess.run([os.environ["XORRISO"], "-as", "mkisofs", "-R", "-r", "-J",
 log = out / "serial.log"
 log.write_text("")
 q = subprocess.Popen([os.environ["QEMU"], "-accel", "tcg", "-machine", "q35",
-                      "-cpu", "max", "-m", "1024", "-drive",
+                      "-cpu", "max", "-smp", "2", "-m", "1024", "-drive",
                       "if=pflash,format=raw,readonly=on,file=" + os.environ["OVMF_CODE"],
                       "-cdrom", iso, "-nic", "none", "-display", "none",
                       "-monitor", "none", "-serial", "file:" + str(log), "-no-reboot"])
@@ -41,7 +54,9 @@ try:
         if "RTLD_CHECK_PASS" in data or "halting" in data or q.poll() is not None:
             break
         time.sleep(0.1)
-    for expected in ("Hello from OpenSillicon!", "ET_EXEC TLS and COPY", "fixture fini",
+    frames = executable_pages(build / "musl/sysroot/lib/libc.so.1") + executable_pages(out / "libfixture.so.1")
+    shared = f"shared text: {frames} frames, {2*frames} mappings"
+    for expected in ("text snapshots and private writes", shared, "Hello from OpenSillicon!", "ET_EXEC TLS and COPY", "fixture fini",
                      "ld-opensillicon: libfixture.so.1", "Available commands:", "RTLD_CHECK_PASS"):
         if expected not in data:
             raise SystemExit(data + "\nMissing " + expected)
