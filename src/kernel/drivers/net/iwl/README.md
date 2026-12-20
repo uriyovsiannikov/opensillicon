@@ -50,10 +50,10 @@ the local source file.
 ## DMA preparation
 
 After parsing, the probe copies IML and the runtime sections to CPU-owned
-DMA memory, builds the common DRAM map and releases the buffers. The log
-line `firmware DMA prepared and released, radio offline` confirms this
-step. The radio receives no addresses. This requires the kernel's identity
-DMA boot contract and four contiguous allocations below 4 GiB.
+DMA memory, prepares 256 RX pages, a 128-entry command ring and a v2
+context, then releases all buffers. Look for `context v2 prepared and released`
+in the boot log. The radio receives no addresses. This requires the kernel's identity
+DMA boot contract and six contiguous allocations below 4 GiB.
 
 The [Intel DRAM layout](https://github.com/torvalds/linux/blob/v6.16/drivers/net/wireless/intel/iwlwifi/iwl-context-info.h)
 places UMAC before LMAC. The [v2 boot path](https://github.com/torvalds/linux/blob/v6.16/drivers/net/wireless/intel/iwlwifi/pcie/ctxt-info-v2.c)

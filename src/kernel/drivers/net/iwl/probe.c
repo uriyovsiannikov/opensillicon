@@ -1,6 +1,6 @@
 #include "kernel/driver_api.h"
 #include "kernel/iwl_profile.h"
-#include "stage.h"
+#include "context.h"
 
 /* Intel iwlwifi/iwl-csr.h. These CSRs are accessible without waking the MAC. */
 #define CSR_GP_CNTRL 0x024U
@@ -35,7 +35,7 @@ log_register(uint32_t value)
 }
 
 static bool
-read_identity(const volatile uint32_t *csr)
+read_identity(const volatile uint32_t *csr, uint16_t *mac_id)
 {
 	uint32_t revision = csr[CSR_HW_REV / 4];
 	uint32_t radio = csr[CSR_HW_RF_ID / 4];
@@ -46,6 +46,7 @@ read_identity(const volatile uint32_t *csr)
 		klog("iwlprobe: invalid CSR response\n");
 		return false;
 	}
+	*mac_id = (uint16_t)revision;
 	klog("iwlprobe: HW_REV=");
 	log_register(revision);
 	klog(" HW_RF_ID=");
@@ -57,7 +58,7 @@ read_identity(const volatile uint32_t *csr)
 }
 
 static bool
-probe_bar(const struct pci_device_lease *device)
+probe_bar(const struct pci_device_lease *device, uint16_t *mac_id)
 {
 	struct pci_bar_resource bar;
 	struct pci_mmio_lease mapping;
@@ -72,7 +73,7 @@ probe_bar(const struct pci_device_lease *device)
 	}
 	bool ok = pci_mmio_lease_address(&mapping, &address);
 	if (ok)
-		ok = read_identity(address);
+		ok = read_identity(address, mac_id);
 	else
 		klog("iwlprobe: BAR0 address unavailable\n");
 	if (!pci_mmio_release(&mapping)) {
@@ -86,7 +87,7 @@ static bool
 inspect_firmware(const uint8_t *image, size_t size, void *context)
 {
 	struct iwl_firmware fw;
-	(void)context;
+	uint16_t mac_id = *(const uint16_t *)context;
 	if (!iwl_parse_firmware(image, size, &fw)) {
 		klog("iwlprobe: invalid or unsupported runtime TLVs\n");
 		return false;
@@ -113,13 +114,19 @@ inspect_firmware(const uint8_t *image, size_t size, void *context)
 		klog("iwlprobe: DMA unavailable under this boot contract\n");
 		return true;
 	}
-	bool ready = iwl_stage_prepare(&stage, &fw);
-	if (!iwl_stage_release(&stage)) {
-		klog("iwlprobe: failed to release firmware DMA buffers\n");
+	struct iwl_queues queues = {0};
+	struct iwl_context ctx = {0};
+	bool ready = iwl_stage_prepare(&stage, &fw) &&
+	    iwl_queues_init(&queues) && iwl_context_init(&ctx, mac_id, &stage, &queues);
+	bool released = iwl_context_release(&ctx);
+	released &= iwl_queues_release(&queues);
+	released &= iwl_stage_release(&stage);
+	if (!released) {
+		klog("iwlprobe: failed to release boot DMA buffers\n");
 		return false;
 	}
-	klog(ready ? "iwlprobe: firmware DMA prepared and released, radio offline\n" :
-	    "iwlprobe: could not prepare firmware DMA buffers\n");
+	klog(ready ? "iwlprobe: RX, command ring and context v2 prepared and released, radio offline\n" :
+	    "iwlprobe: could not prepare boot DMA buffers\n");
 	return true;
 }
 
@@ -144,14 +151,15 @@ module_init(void)
 		klog("iwlprobe: PCI claim failed\n");
 		return -1;
 	}
-	bool ok = probe_bar(&device);
+	uint16_t mac_id = 0;
+	bool ok = probe_bar(&device, &mac_id);
 	if (!pci_device_release(&device)) {
 		klog("iwlprobe: cannot release PCI function\n");
 		return -1;
 	}
 	if (!ok)
 		return -1;
-	if (!kernel_driver_firmware(IWL_FW_NAME, inspect_firmware, NULL))
+	if (!kernel_driver_firmware(IWL_FW_NAME, inspect_firmware, &mac_id))
 		klog("iwlprobe: firmware unavailable or rejected: " IWL_FW_NAME "\n");
 	return 0;
 }

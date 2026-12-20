@@ -145,11 +145,11 @@ int main(int argc, char **argv)
 		.loaded_base_revision = DMA_REQUIRED_LIMINE_BASE_REVISION
 	};
 	assert(dma_init(&contract));
-	fail_at = 2;
-	assert(module_init() == 0 && strstr(log_text, "could not prepare"));
-	assert(!live && next == 4096);
-	fail_at = 4;
-	assert(module_init() == 0 && strstr(log_text, "DMA prepared and released"));
+	for (fail_at = 0; fail_at < 6; fail_at++) {
+		assert(module_init() == 0 && strstr(log_text, "could not prepare"));
+		assert(!live && next == 4096 && releases == claims);
+	}
+	assert(module_init() == 0 && strstr(log_text, "context v2 prepared and released"));
 	assert(!live && next == 4096 && releases == claims);
 	free(image);
 }
