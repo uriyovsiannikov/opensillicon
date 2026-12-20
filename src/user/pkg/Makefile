@@ -932,7 +932,16 @@ LIBXFONT_CFLAGS := -std=c11 -O2 -ffreestanding -fno-builtin \
 $(LIBXFONT_BUILD_DIR):
 	mkdir -p $@
 
-$(LIBXFONT_ARCHIVE): $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) $(LIBFONTENC_PC) \
+# libXfont needs the Xtrans headers and pkg-config file before client builds.
+XTRANS_PC := $(X11_PREFIX)/share/pkgconfig/xtrans.pc
+$(XTRANS_PC): src/tools/pkg/repo/_src/twm/deps/libxtrans/configure $(XORGPROTO_INSTALL_STAMP)
+	mkdir -p $(BUILD_DIR)/x11/libxtrans
+	cd $(BUILD_DIR)/x11/libxtrans && \
+		$(abspath $<) --host=x86_64-elf --prefix=$(abspath $(X11_PREFIX)) --disable-tcp-transport
+	$(MAKE) -C $(BUILD_DIR)/x11/libxtrans install ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
+	test -f $@
+
+$(LIBXFONT_ARCHIVE): $(XTRANS_PC) $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) $(LIBFONTENC_PC) \
 		src/tools/pkg/repo/_src/twm/deps/libxfont/configure src/tools/pkg/repo/_src/twm/deps/libxfont/configure.ac \
 		$(wildcard src/tools/pkg/repo/_src/twm/deps/libxfont/src/*.[ch]) \
 		$(wildcard src/tools/pkg/repo/_src/twm/deps/libxfont/src/*/*.[ch]) \
@@ -941,7 +950,7 @@ $(LIBXFONT_ARCHIVE): $(LIBZ_ARCHIVE) $(LIBFONTENC_ARCHIVE) $(LIBFONTENC_PC) \
 		ac_cv_func_readlink=no ac_cv_lib_z_inflateInit2_=yes \
 		ac_cv_lib_m_hypot=yes \
 		CPPFLAGS='$(LIBXFONT_CPPFLAGS)' CFLAGS='$(LIBXFONT_CFLAGS)' \
-		PKG_CONFIG_PATH=$(abspath $(LIBFONTENC_PKGCONFIG)):/usr/lib64/pkgconfig:/usr/share/pkgconfig \
+		PKG_CONFIG_PATH=$(abspath $(LIBFONTENC_PKGCONFIG)):$(abspath $(X11_PREFIX)/share/pkgconfig):/usr/lib64/pkgconfig:/usr/share/pkgconfig \
 		$(abspath src/tools/pkg/repo/_src/twm/deps/libxfont/configure) --host=x86_64-elf \
 		--disable-freetype --disable-fc --enable-bdfformat \
 		--disable-shared --enable-static

@@ -74,16 +74,6 @@ CPPFLAGS="$xcb_cpp" CFLAGS="$common_c" \
 build_component "LIB libxcb" make -j2 ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 build_component "LIB libxcb install" make install ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
 
-mkdir -p "$root/src/build/x11/libxtrans"
-cd "$root/src/build/x11/libxtrans"
-CPPFLAGS="$common_cpp" CFLAGS="$common_c" \
-	build_component "LIB libxtrans configure" "$root/src/tools/pkg/repo/_src/twm/deps/libxtrans/configure" --build="$build_triplet" --host=x86_64-elf --prefix="$prefix" \
-	--disable-tcp-transport
-build_component "LIB libxtrans" make -j2 \
-	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
-build_component "LIB libxtrans install" make install \
-	ACLOCAL=true AUTOMAKE=true AUTOCONF=true AUTOHEADER=true
-
 mkdir -p "$root/src/build/x11/libX11"
 cd "$root/src/build/x11/libX11"
 x11_cpp="$common_cpp -I$root/src/tools/pkg/repo/_src/twm/deps/libX11/src -I$root/src/tools/pkg/repo/_src/twm/deps/libxcb/include -I$root/src/tools/pkg/repo/_src/twm/deps/libxcb/src"
