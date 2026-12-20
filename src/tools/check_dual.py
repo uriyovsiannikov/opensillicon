@@ -96,10 +96,14 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
     nvram = work / "vars.fd"
     shutil.copyfile(variables, nvram)
     log = work / mode
+    # The Linux systemd stub updates its own ESP seed files during boot.
+    # Run only that guest in a disposable overlay. Keep all installer,
+    # OpenSillicon and firmware action writes visible to the hash checks.
+    overlay = ",snapshot=on" if mode == "arch" else ""
     command = [qemu, "-machine", "q35", "-accel", "tcg", "-cpu", "max", "-m", "1024M",
                "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf}",
                "-drive", f"if=pflash,format=raw,file={nvram}",
-               "-drive", f"file={disk},if=none,id=d,format=raw",
+               "-drive", f"file={disk},if=none,id=d,format=raw{overlay}",
                "-device", "nvme,drive=d,serial=DUALTEST", "-nic", "none",
                "-display", "none", "-serial", f"file:{log}", "-monitor", "stdio"]
     if mode in ("install", "reject"):
@@ -126,8 +130,19 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
                 return
             wait_for(b"BdsDxe: starting")
             time.sleep(2)
-            key("down")
+            for _ in range({"reboot": 2, "shutdown": 3}.get(mode, 1)):
+                key("down")
             key("ret")
+            if mode == "shutdown":
+                if vm.wait(timeout=20) != 0:
+                    raise RuntimeError("firmware shutdown failed")
+                return
+            if mode == "reboot":
+                for _ in range(100):
+                    if log.read_bytes().count(b"BdsDxe: starting") >= 2:
+                        return
+                    time.sleep(0.2)
+                raise RuntimeError("firmware reboot failed")
             if mode == "arch":
                 wait_for(b"Run /init as init process", 90)
                 return
@@ -165,6 +180,9 @@ if __name__ == "__main__":
                 raise RuntimeError(f"missing Arch chainloader: {config!r}")
             boot(disk, work, *sys.argv[1:], mode="arch")
             print("Arch Linux reached the private initramfs via Limine")
+            for action in ("reboot", "shutdown"):
+                boot(disk, work, *sys.argv[1:], mode=action)
+                print(f"UEFI {action} passed")
         elif b"/Arch Linux" in config:
             raise RuntimeError("spurious Linux boot entry")
         boot(disk, work, *sys.argv[1:], mode="installed")
