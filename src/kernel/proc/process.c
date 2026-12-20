@@ -978,7 +978,7 @@ build_initial_stack(const struct elf_loaded_image *image, uint64_t physical,
 	    image->plan.program_header_address == 0 ||
 	    image->plan.program_header_entry_size != 56 ||
 	    image->plan.program_header_count == 0 ||
-	    image->entry != image->plan.entry)
+	    (!image->plan.interp_base && image->entry != image->plan.entry))
 		return false;
 	for (i = 0; i < argc; i++) {
 		uint64_t length = 0;
@@ -1047,9 +1047,9 @@ build_initial_stack(const struct elf_loaded_image *image, uint64_t physical,
 	words[9 + argc + envc] = AUXV_AT_PAGESZ;
 	words[10 + argc + envc] = 4096;
 	words[11 + argc + envc] = AUXV_AT_ENTRY;
-	words[12 + argc + envc] = image->entry;
+	words[12 + argc + envc] = image->plan.entry;
 	words[13 + argc + envc] = AUXV_AT_BASE;
-	words[14 + argc + envc] = 0;
+	words[14 + argc + envc] = image->plan.interp_base;
 	words[15 + argc + envc] = AUXV_AT_NULL;
 	words[16 + argc + envc] = 0;
 	for (i = 0; i < argc + envc + 17U; i++)
@@ -1793,6 +1793,35 @@ process_sigreturn(struct interrupt_frame *frame, uint64_t *error)
 }
 
 
+static int read_executable_image(struct vnode *, void **, size_t *);
+
+static bool
+load_program(const void *image, size_t size, struct elf_loaded_image *loaded)
+{
+	struct elf_load_plan plan;
+	struct vnode *node;
+	void *interp = NULL;
+	size_t length = 0;
+	bool ok;
+
+	if (!elf_image_validate(image, size, &plan))
+		return false;
+	if (plan.interp_base) {
+		if (vfs_lookup(ELF_RTLD_PATH, &node))
+			return false;
+		ok = node->type == VNODE_REGULAR && !node->uid && !(node->mode & 022) &&
+		    vfs_access(node, 0, 0, VFS_ACCESS_EXEC) &&
+		    !read_executable_image(node, &interp, &length);
+		vnode_put(node);
+		if (!ok)
+			return false;
+	}
+	ok = elf_image_load(image, size, interp, length, loaded);
+	if (interp)
+		(void)kheap_free(interp);
+	return ok;
+}
+
 static uint64_t
 process_run_elf_internal(const void *image, size_t image_size,
 	bool startup_stack, const char *name)
@@ -1810,7 +1839,7 @@ process_run_elf_internal(const void *image, size_t image_size,
 	loaded_image = kheap_alloc(sizeof(*loaded_image));
 	root->kernel_stack = kheap_alloc(PROCESS_KERNEL_STACK_SIZE);
 	if (loaded_image == NULL || root->kernel_stack == NULL ||
-	    !elf_image_load(image, image_size, loaded_image)) {
+	    !load_program(image, image_size, loaded_image)) {
 		if (loaded_image != NULL)
 			(void)kheap_free(loaded_image);
 		if (root->kernel_stack != NULL)
@@ -2203,7 +2232,7 @@ replace_process_image(struct interrupt_frame *frame, const void *image,
 		return frame;
 	}
 	replacement = kheap_alloc(sizeof(*replacement));
-	if (replacement == NULL || !elf_image_load(image, image_size,
+	if (replacement == NULL || !load_program(image, image_size,
 	    replacement)) {
 		if (replacement != NULL)
 			(void)kheap_free(replacement);

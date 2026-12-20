@@ -7,6 +7,7 @@
 
 #include "kernel/vmm.h"
 
+#define ELF_RTLD_PATH "/libexec/ld-opensillicon.so.1"
 #define ELF_MAX_LOAD_SEGMENTS 16U
 
 struct elf_segment_plan {
@@ -20,6 +21,7 @@ struct elf_segment_plan {
 };
 
 struct elf_load_plan {
+	uint64_t interp_base;
 	uint64_t entry;
 	uint64_t program_header_address;
 	uint16_t program_header_entry_size;
@@ -46,6 +48,6 @@ struct elf_loaded_image {
 bool elf_image_validate(const void *image, size_t image_size,
 	struct elf_load_plan *plan);
 bool elf_image_load(const void *image, size_t image_size,
-	struct elf_loaded_image *loaded);
+	const void *interp, size_t interp_size, struct elf_loaded_image *loaded);
 
 #endif

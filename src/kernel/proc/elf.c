@@ -78,6 +78,7 @@ reset_loaded_image(struct elf_loaded_image *loaded)
 	loaded->page_count = 0;
 	loaded->page_addresses = NULL;
 	loaded->plan.entry = 0;
+	loaded->plan.interp_base = 0;
 	loaded->plan.page_count = 0;
 	loaded->plan.segment_count = 0;
 }
@@ -87,6 +88,7 @@ copy_plan(struct elf_load_plan *destination, const struct elf_load_plan *source)
 {
 	size_t i;
 
+	destination->interp_base = source->interp_base;
 	destination->entry = source->entry;
 	destination->program_header_address = source->program_header_address;
 	destination->program_header_entry_size =
@@ -112,11 +114,15 @@ copy_plan(struct elf_load_plan *destination, const struct elf_load_plan *source)
 	}
 }
 
-bool
-elf_image_validate(const void *image, size_t image_size,
-	struct elf_load_plan *plan)
+#define PIE_BASE 0x40000000ULL
+#define RTLD_BASE 0x4000000000ULL
+
+static bool
+validate(const void *image, size_t image_size,
+	struct elf_load_plan *plan, bool rtld)
 {
 	const uint8_t *bytes = image;
+	uint64_t bias, dyn_addr = 0, dyn_offset = 0, dyn_size = 0;
 	uint64_t program_offset;
 	uint64_t program_table_size;
 	uint64_t phdr_virtual_address = 0;
@@ -142,7 +148,8 @@ elf_image_validate(const void *image, size_t image_size,
 	if (bytes[0] != 0x7f || bytes[1] != 'E' || bytes[2] != 'L' ||
 	    bytes[3] != 'F' || bytes[4] != 2 || bytes[5] != 1 ||
 	    bytes[6] != 1 || bytes[7] != 0 ||
-	    read_u16(bytes + 16) != ELF_TYPE_EXECUTABLE ||
+	    ((rtld || read_u16(bytes + 16) != ELF_TYPE_EXECUTABLE) &&
+	    read_u16(bytes + 16) != 3) ||
 	    read_u16(bytes + 18) != ELF_MACHINE_X86_64 ||
 	    read_u32(bytes + 20) != 1 || read_u16(bytes + 52) != ELF_HEADER_SIZE ||
 	    read_u16(bytes + 54) != ELF_PROGRAM_HEADER_SIZE)
@@ -153,7 +160,11 @@ elf_image_validate(const void *image, size_t image_size,
 	if (program_count == 0 || !range_in_file(program_offset,
 	    program_table_size, image_size))
 		return false;
-	plan->entry = read_u64(bytes + 24);
+	bias = rtld ? RTLD_BASE : (read_u16(bytes + 16) == 3 ? PIE_BASE : 0);
+	plan->interp_base = 0;
+	if (read_u64(bytes + 24) > UINT64_MAX - bias)
+		return false;
+	plan->entry = bias + read_u64(bytes + 24);
 	plan->program_header_address = 0;
 	plan->program_header_entry_size = ELF_PROGRAM_HEADER_SIZE;
 	plan->program_header_count = program_count;
@@ -181,8 +192,28 @@ elf_image_validate(const void *image, size_t image_size,
 		uint64_t page_count;
 		size_t j;
 
-		if (type == ELF_PROGRAM_DYNAMIC || type == ELF_PROGRAM_INTERPRETER)
+		if (virtual_address > UINT64_MAX - bias)
 			return false;
+		virtual_address += bias;
+		if (type == ELF_PROGRAM_INTERPRETER) {
+			if (rtld || plan->interp_base || file_size != sizeof(ELF_RTLD_PATH) ||
+			    !range_in_file(offset, file_size, image_size))
+				return false;
+			for (j = 0; j < file_size; j++)
+				if (bytes[offset + j] != ELF_RTLD_PATH[j])
+					return false;
+			plan->interp_base = RTLD_BASE;
+			continue;
+		}
+		if (type == ELF_PROGRAM_DYNAMIC) {
+			if (dyn_size || !file_size || file_size % 16 || file_size > memory_size ||
+			    !range_in_file(offset, file_size, image_size))
+				return false;
+			dyn_size = file_size;
+			dyn_addr = virtual_address;
+			dyn_offset = offset;
+			continue;
+		}
 		if (type == ELF_PROGRAM_TLS) {
 			if (has_tls_segment)
 				return false;
@@ -263,6 +294,21 @@ elf_image_validate(const void *image, size_t image_size,
 		if ((flags & ELF_FLAG_EXECUTE) != 0 && plan->entry >= virtual_address &&
 		    plan->entry < end)
 			entry_executable = true;
+	}
+	if ((bias && !rtld && (!plan->interp_base || !has_phdr_segment)) ||
+	    (dyn_size != 0) != (rtld || plan->interp_base != 0))
+		return false;
+	if (dyn_size) {
+		size_t j;
+		for (j = 0; j < plan->segment_count; j++) {
+			const struct elf_segment_plan *seg = &plan->segments[j];
+			if (dyn_offset >= seg->file_offset && dyn_size <= seg->file_size &&
+			    dyn_offset - seg->file_offset <= seg->file_size - dyn_size &&
+			    dyn_addr == seg->virtual_address + (dyn_offset - seg->file_offset))
+				break;
+		}
+		if (j == plan->segment_count)
+			return false;
 	}
 	if (plan->segment_count == 0 || !entry_executable)
 		return false;
@@ -433,19 +479,47 @@ release_image_pages(struct address_space *space,
 }
 
 bool
+elf_image_validate(const void *image, size_t size, struct elf_load_plan *plan)
+{
+	return validate(image, size, plan, false);
+}
+
+bool
 elf_image_load(const void *image, size_t image_size,
-	struct elf_loaded_image *loaded)
+	const void *interp, size_t interp_size, struct elf_loaded_image *loaded)
 {
 	const uint8_t *bytes = image;
-	struct elf_load_plan plan;
+	struct elf_load_plan plan, loader;
+	size_t main_count;
+	uint64_t start;
 	uint64_t allocated = 0;
 	uint64_t mapped = 0;
 	uint64_t page_index = 0;
 	size_t i;
 	bool space_created = false;
 
-	if (loaded == NULL || !elf_image_validate(image, image_size, &plan) ||
-	    plan.page_count > SIZE_MAX / sizeof(uint64_t))
+	if (loaded == NULL || !elf_image_validate(image, image_size, &plan))
+		return false;
+	main_count = plan.segment_count;
+	start = plan.entry;
+	if (plan.interp_base) {
+		if (!validate(interp, interp_size, &loader, true) ||
+		    main_count + loader.segment_count > ELF_MAX_LOAD_SEGMENTS)
+			return false;
+		for (i = 0; i < loader.segment_count; i++) {
+			const struct elf_segment_plan *a = &loader.segments[i];
+			for (size_t j = 0; j < main_count; j++) {
+				const struct elf_segment_plan *b = &plan.segments[j];
+				if (a->page_start < b->page_start + b->page_count * ELF_PAGE_SIZE &&
+				    b->page_start < a->page_start + a->page_count * ELF_PAGE_SIZE)
+					return false;
+			}
+			plan.segments[plan.segment_count++] = *a;
+		}
+		plan.page_count += loader.page_count;
+		start = loader.entry;
+	}
+	if (plan.page_count > SIZE_MAX / sizeof(uint64_t))
 		return false;
 	reset_loaded_image(loaded);
 	loaded->page_addresses = kheap_alloc((size_t)plan.page_count *
@@ -488,6 +562,8 @@ elf_image_load(const void *image, size_t image_size,
 		uint64_t source = segment->file_offset;
 		uint64_t destination = segment->virtual_address;
 
+		if (i == main_count)
+			bytes = interp;
 		while (remaining != 0) {
 			uint64_t relative_page = (destination - segment->page_start) /
 			    ELF_PAGE_SIZE;
@@ -508,7 +584,7 @@ elf_image_load(const void *image, size_t image_size,
 		}
 		page_index += segment->page_count;
 	}
-	loaded->entry = plan.entry;
+	loaded->entry = start;
 	loaded->page_count = plan.page_count;
 	copy_plan(&loaded->plan, &plan);
 	return true;
