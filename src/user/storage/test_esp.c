@@ -32,7 +32,7 @@ main(void)
 	struct storage_io io = {disk, sizeof(disk), 512, read_mem, write_mem, flush};
 	uint8_t root[16] = {1}, other[16] = {2};
 	char config[512];
-	int n = esp_limine_config(config, sizeof(config), root);
+	int n = esp_limine_config(config, sizeof(config), root, NULL);
 	assert(n > 0);
 	struct esp_file files[4];
 	for (unsigned i = 0; i < 4; i++)
@@ -45,4 +45,19 @@ main(void)
 	assert(esp_update_boot(&io, files, files, other) < 0 && !writes);
 	assert(!esp_update_boot(&io, files, files, root) && writes);
 	assert(esp_matches_root(&io, root));
+	n = esp_limine_config(config, sizeof(config), root, other);
+	assert(n > 0 && strstr(config, "/Arch Linux\n protocol: efi\n path: guid("));
+	assert(strstr(config, "):/EFI/Linux/arch-linux.efi\n"));
+	for (unsigned i = 0; i < 4; i++)
+		files[i].bytes = n;
+	assert(!esp_format(&io, 2048, 1, files));
+	assert(esp_matches_root(&io, root) && !esp_matches_root(&io, other));
+	struct fat32_layout layout;
+	assert(!fat32_plan(&io, &layout));
+	uint8_t *menu = disk + (layout.data_start + 5) * 512;
+	assert(!memcmp(menu, config, n));
+	assert(!esp_update_boot(&io, files, files, root));
+	assert(!memcmp(menu, config, n) && esp_matches_root(&io, root));
+	menu[n - 2] ^= 1;
+	assert(!esp_matches_root(&io, root));
 }

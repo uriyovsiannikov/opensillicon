@@ -198,12 +198,6 @@ static void set_dir_entry(uint8_t *directory, const struct file_change *change)
 	storage_le32(entry + 28, (uint32_t)change->source->bytes);
 }
 
-static int config_read(void *context, uint64_t offset, void *buffer, size_t size)
-{
-	memcpy(buffer, (const char *)context + offset, size);
-	return 0;
-}
-
 /* Only match an ESP formatted by this installer for this exact root.
  * The generated Limine config fits in a single sector, including after updates. */
 int
@@ -212,15 +206,16 @@ esp_matches_root(const struct storage_io *io, const uint8_t root_uuid[16])
 	struct fat_state fs = {0};
 	struct fat_file file;
 	uint8_t sector[4096];
-	char expected[512];
-	int length = esp_limine_config(expected, sizeof(expected), root_uuid);
-	if (length < 0 || !io || !io->read || fat_open(&fs, io))
+	if (!io || !io->read || fat_open(&fs, io))
 		return 0;
-	int match = !read_at(io, cluster_offset(&fs, 4), sector, io->sector) &&
-	    !find_short(&fs, sector, "LIMINE~1CNF", &file) &&
-	    le32(sector + file.dir_offset + 28) == (uint32_t)length &&
-	    !read_at(io, cluster_offset(&fs, file.first_cluster), sector, io->sector) &&
-	    !memcmp(sector, expected, length);
+	int match = 0;
+	if (!read_at(io, cluster_offset(&fs, 4), sector, io->sector) &&
+	    !find_short(&fs, sector, "LIMINE~1CNF", &file)) {
+		uint32_t size = le32(sector + file.dir_offset + 28);
+		if (size <= io->sector &&
+		    !read_at(io, cluster_offset(&fs, file.first_cluster), sector, io->sector))
+			match = esp_config_matches(sector, size, root_uuid);
+	}
 	free(fs.fat);
 	return match;
 }
@@ -229,37 +224,26 @@ int esp_update_boot(const struct storage_io *io, const struct esp_file *kernel,
     const struct esp_file *initramfs, const uint8_t root_uuid[16])
 {
 	struct fat_state fs = {0};
-	char config[512];
-	uint8_t boot_dir[4096], efi_dir[4096];
+	uint8_t boot_dir[4096];
 	if (!io || !io->read || !kernel || !initramfs || !root_uuid)
 		return -EINVAL;
-	int length = esp_limine_config(config, sizeof(config), root_uuid);
-	if (length < 0)
-		return length;
 	if (!esp_matches_root(io, root_uuid))
 		return -EINVAL;
-	struct esp_file config_file = {
-	    .context = config, .bytes = (uint64_t)length, .read = config_read};
 	struct file_change kernel_change = {.source = kernel};
 	struct file_change init_change = {.source = initramfs};
-	struct file_change config_change = {.source = &config_file};
 	int error = fat_open(&fs, io);
 	if (error)
 		return error;
 
 	uint64_t boot_offset = cluster_offset(&fs, 5);
-	uint64_t efi_offset = cluster_offset(&fs, 4);
 	if ((error = read_at(io, boot_offset, boot_dir, io->sector)) ||
-	    (error = read_at(io, efi_offset, efi_dir, io->sector)) ||
 	    (error = find_short(&fs, boot_dir, "KERNEL  ELF", &kernel_change.current)) ||
-	    (error = find_short(&fs, boot_dir, "INIT    CPI", &init_change.current)) ||
-	    (error = find_short(&fs, efi_dir, "LIMINE~1CNF", &config_change.current)))
+	    (error = find_short(&fs, boot_dir, "INIT    CPI", &init_change.current)))
 		goto out;
 
 	/* Keep the current files allocated until the new versions are published. */
 	if ((error = write_new_file(&fs, &kernel_change)) ||
 	    (error = write_new_file(&fs, &init_change)) ||
-	    (error = write_new_file(&fs, &config_change)) ||
 	    (error = io->flush(io->context)) ||
 	    (error = fat_flush(&fs)))
 		goto out;
@@ -270,14 +254,8 @@ int esp_update_boot(const struct storage_io *io, const struct esp_file *kernel,
 	if ((error = write_verify(io, boot_offset, boot_dir, io->sector)) ||
 	    (error = io->flush(io->context)))
 		goto out;
-	set_dir_entry(efi_dir, &config_change);
-	if ((error = write_verify(io, efi_offset, efi_dir, io->sector)) ||
-	    (error = io->flush(io->context)))
-		goto out;
-
 	if ((error = old_chain(&fs, &kernel_change.current)) ||
-	    (error = old_chain(&fs, &init_change.current)) ||
-	    (error = old_chain(&fs, &config_change.current)))
+	    (error = old_chain(&fs, &init_change.current)))
 		goto out;
 	error = fat_flush(&fs);
 out:

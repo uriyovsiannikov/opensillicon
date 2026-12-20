@@ -44,7 +44,7 @@ static int
 usage(void)
 {
 	fputs(
-	    "usage: installboot [-N | -F] -r root-PARTUUID esp-partition\n"
+	    "usage: installboot [-N | -F] -r root-PARTUUID [--arch-esp PARTUUID] esp-partition\n"
 	    "  -N previews (default). -F formats the EFI partition and installs UEFI boot files.\n",
 	    stderr);
 	return 2;
@@ -53,12 +53,16 @@ int
 main(int argc, char **argv)
 {
 	int format = 0, mode_seen = 0;
-	const char *path = NULL, *root = NULL;
+	const char *path = NULL, *root = NULL, *arch_id = NULL;
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-N") == 0 || strcmp(argv[i], "-F") == 0) {
 			if (mode_seen++)
 				return usage();
 			format = strcmp(argv[i], "-F") == 0;
+		} else if (!strcmp(argv[i], "--arch-esp")) {
+			if (arch_id || ++i == argc)
+				return usage();
+			arch_id = argv[i];
 		} else if (strcmp(argv[i], "-r") == 0) {
 			if (root || ++i == argc)
 				return usage();
@@ -78,7 +82,11 @@ main(int argc, char **argv)
 		return usage();
 	uuid_format(uuid, id);
 	char config[512];
-	int length = esp_limine_config(config, sizeof(config), uuid);
+	uint8_t arch[16];
+	if (arch_id && (!uuid_parse(arch_id, strlen(arch_id), arch) ||
+	    !memcmp(arch, zero, 16) || !memcmp(arch, uuid, 16)))
+		return usage();
+	int length = esp_limine_config(config, sizeof(config), uuid, arch_id ? arch : NULL);
 	if (length < 0)
 		return 1;
 	struct memory_file memory = {config, (size_t)length};
@@ -134,7 +142,8 @@ main(int argc, char **argv)
 	    0xd2, 0x11, 0xba, 0x4b, 0, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b};
 	if (!error &&
 	    (!(info.flags & OS_DISK_PARTITION) ||
-		memcmp(info.type_uuid, esp_type, 16)))
+		memcmp(info.type_uuid, esp_type, 16) ||
+		(arch_id && !memcmp(info.uuid, arch, 16))))
 		error = -EINVAL;
 	if (!error && info.first_sector > UINT32_MAX)
 		error = -EOVERFLOW;

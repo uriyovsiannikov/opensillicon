@@ -7,8 +7,12 @@
 #define RESERVED 32U
 #define EOC 0x0fffffffU
 
+#define ARCH_ENTRY "/Arch Linux\n protocol: efi\n path: guid("
+#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n"
+
 int
-esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16])
+esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16],
+    const uint8_t *arch_esp_uuid)
 {
 	char root[37];
 	uuid_format(root_uuid, root);
@@ -19,7 +23,34 @@ esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16])
 	    " resolution: 1920x1080x32\n cmdline: root=PARTUUID=%s\n", root);
 	if (length < 0 || (size_t)length >= capacity || length > 512)
 		return -EOVERFLOW;
+	if (arch_esp_uuid) {
+		char id[37];
+		uuid_format(arch_esp_uuid, id);
+		int extra = snprintf(config + length, capacity - length,
+		    ARCH_ENTRY "%s" ARCH_IMAGE, id);
+		if (extra < 0 || (size_t)extra >= capacity - length || length + extra > 512)
+			return -EOVERFLOW;
+		length += extra;
+	}
 	return length;
+}
+
+/* Accept only the original single entry or the exact generated dual menu. */
+int
+esp_config_matches(const uint8_t *data, size_t size, const uint8_t root_uuid[16])
+{
+	char expected[512];
+	int n = esp_limine_config(expected, sizeof(expected), root_uuid, NULL);
+	if (n < 0 || size < (size_t)n || memcmp(data, expected, n))
+		return 0;
+	if (size == (size_t)n)
+		return 1;
+	uint8_t arch[16];
+	if (size != (size_t)n + sizeof(ARCH_ENTRY ARCH_IMAGE) - 1 + 36 ||
+	    !uuid_parse((const char *)data + n + sizeof(ARCH_ENTRY) - 1, 36, arch))
+		return 0;
+	n = esp_limine_config(expected, sizeof(expected), root_uuid, arch);
+	return n > 0 && size == (size_t)n && !memcmp(data, expected, size);
 }
 
 int
