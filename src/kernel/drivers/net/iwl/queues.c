@@ -77,15 +77,16 @@ read32(const volatile uint8_t *p)
 	    (uint32_t)p[3] << 24;
 }
 
-static enum iwl_alive_result
-find_alive(const volatile struct iwl_queue_memory *m, unsigned int last,
-    uint8_t version, struct iwl_alive *alive)
+static enum iwl_rx_result
+find_packet(const volatile struct iwl_queue_memory *m, unsigned int last,
+    unsigned int first, uint8_t opcode, uint8_t group, int sequence,
+    const volatile uint8_t **payload, size_t *payload_length)
 {
-	if (!m || !alive || version < 6 || version > 8)
-		return IWL_ALIVE_INVALID;
+	if (!m)
+		return IWL_RX_INVALID;
 	unsigned int head = m->rx_head;
-	if (head > last || head >= IWL_RX_COUNT)
-		return IWL_ALIVE_INVALID;
+	if (head < first || head > last || head >= IWL_RX_COUNT)
+		return IWL_RX_INVALID;
 	/* PCI DMA is coherent on x86. Read completion data only after the head. */
 	__atomic_thread_fence(__ATOMIC_ACQUIRE);
 	uint64_t seen[IWL_RX_COUNT / 64] = {0};
@@ -93,44 +94,77 @@ find_alive(const volatile struct iwl_queue_memory *m, unsigned int last,
 		const volatile struct iwl_rx_done *done = &m->used_rx[i];
 		unsigned int id = done->id;
 		if (!id || id > last || done->flags)
-			return IWL_ALIVE_INVALID;
+			return IWL_RX_INVALID;
 		unsigned int index = id - 1;
 		uint64_t bit = 1ULL << (index % 64);
 		if (seen[index / 64] & bit)
-			return IWL_ALIVE_INVALID;
+			return IWL_RX_INVALID;
 		seen[index / 64] |= bit;
 		const volatile uint8_t *p = m->data[index];
 		/* RX length excludes the length word, includes the command header. */
 		uint32_t length = read32(p) & 0x3fffU;
 		if (length < 4 || length > IWL_RX_BYTES - 4)
-			return IWL_ALIVE_INVALID;
-		if (p[4] != 1 || p[5] != 0)
+			return IWL_RX_INVALID;
+		if (i < first || p[4] != opcode || p[5] != group)
 			continue;
-		/* fw/api/alive.h: versions 6 and 7 share a 144-byte prefix. */
-		if (length - 4 < (version == 8 ? 152U : 144U))
-			return IWL_ALIVE_INVALID;
-		uint32_t status = read32(p + 8);
-		if ((status & 0xffffU) == 0xdead)
-			return IWL_ALIVE_ERROR;
-		if ((status & 0xffffU) != 0xcafe)
-			return IWL_ALIVE_INVALID;
-		alive->rfkill = (status & (1U << 16)) != 0;
-		alive->major = read32(p + 12);
-		alive->minor = read32(p + 16);
-		return IWL_ALIVE_OK;
+		if (sequence >= 0 && (p[6] | (unsigned int)p[7] << 8) != (unsigned int)sequence)
+			continue;
+		*payload = p + 8;
+		*payload_length = length - 4;
+		return IWL_RX_OK;
 	}
-	return IWL_ALIVE_PENDING;
+	return IWL_RX_PENDING;
 }
 
-enum iwl_alive_result
+static enum iwl_rx_result
+find_alive(const volatile struct iwl_queue_memory *m, unsigned int last,
+    uint8_t version, struct iwl_alive *alive)
+{
+	if (!alive || version < 6 || version > 8)
+		return IWL_RX_INVALID;
+	const volatile uint8_t *payload;
+	size_t length;
+	enum iwl_rx_result result = find_packet(m, last, 0, 1, 0, -1,
+	    &payload, &length);
+	if (result != IWL_RX_OK)
+		return result;
+	/* fw/api/alive.h: versions 6 and 7 share a 144-byte prefix. */
+	if (length < (version == 8 ? 152U : 144U))
+		return IWL_RX_INVALID;
+	uint32_t status = read32(payload);
+	if ((status & 0xffffU) == 0xdead)
+		return IWL_RX_ERROR;
+	if ((status & 0xffffU) != 0xcafe)
+		return IWL_RX_INVALID;
+	alive->rfkill = (status & (1U << 16)) != 0;
+	alive->major = read32(payload + 4);
+	alive->minor = read32(payload + 8);
+	return IWL_RX_OK;
+}
+
+enum iwl_rx_result
 iwl_find_alive(const struct iwl_queues *q, uint8_t version, struct iwl_alive *alive)
 {
 	return find_alive(q ? q->cpu : NULL, IWL_RX_COUNT, version, alive);
 }
 
-enum iwl_alive_result
+enum iwl_rx_result
 iwl_poll_alive(const struct iwl_queue_memory *q, uint8_t version,
     struct iwl_alive *alive)
 {
 	return find_alive(q, IWL_RX_INITIAL, version, alive);
+}
+
+enum iwl_rx_result
+iwl_poll_echo(const struct iwl_queue_memory *q, unsigned int first)
+{
+	const volatile uint8_t *payload;
+	size_t length;
+	enum iwl_rx_result result = find_packet(q, IWL_RX_INITIAL, first,
+	    IWL_ECHO_CMD, IWL_LONG_GROUP, IWL_CMD_QUEUE << 8, &payload, &length);
+	if (result != IWL_RX_OK)
+		return result;
+	if (length != sizeof(uint32_t) || read32(payload) != IWL_ECHO_VALUE)
+		return IWL_RX_INVALID;
+	return IWL_RX_OK;
 }

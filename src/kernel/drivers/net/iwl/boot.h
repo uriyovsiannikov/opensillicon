@@ -10,6 +10,8 @@ struct iwl_boot {
 	const struct iwl_queue_memory *rx;
 	unsigned int owned;
 	bool rx_published;
+	bool command_ready;
+	bool command_sent;
 };
 
 /* Activate an idle BZ MAC under exclusive BAR0 access. Prepare legacy polling
@@ -24,9 +26,12 @@ bool iwl_boot_kick(struct iwl_boot *boot, volatile uint32_t *bar, size_t bytes,
 
 /* Poll BZ legacy causes after kick. Requires fresh causes and masked IRQs.
  * The controller retains ownership of DMA buffers on every return path. */
-enum iwl_alive_result iwl_boot_wait_alive(struct iwl_boot *boot,
+enum iwl_rx_result iwl_boot_wait_alive(struct iwl_boot *boot,
     volatile uint32_t *bar, size_t bytes, uint8_t version,
     struct iwl_alive *alive);
+/* Submit the prebuilt first ECHO_CMD once after a successful ALIVE. */
+enum iwl_rx_result iwl_boot_echo(struct iwl_boot *boot, volatile uint32_t *bar,
+    size_t bytes);
 
 /* BZ transport only. Requires exclusive access to a writable BAR0.
  * On failure retain the boot object and its remaining device-owned buffers. */

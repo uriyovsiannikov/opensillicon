@@ -30,6 +30,8 @@
 #define DMA_STOP_MAX_POLLS 5000000U
 #define ALIVE_TIMEOUT_NS 2000000000ULL
 #define ALIVE_MAX_POLLS 50000000U
+#define COMMAND_TIMEOUT_NS 500000000ULL
+#define COMMAND_MAX_POLLS 15000000U
 #define MAC_TIMEOUT_NS 25000000ULL
 #define MAC_MAX_POLLS 2000000U
 
@@ -78,6 +80,8 @@ reclaim_buffers(struct iwl_boot *boot)
 {
 	boot->rx = NULL;
 	boot->rx_published = false;
+	boot->command_ready = false;
+	boot->command_sent = false;
 	while (boot->owned) {
 		if (!dma_device_complete(boot->buffers[boot->owned - 1]))
 			return false;
@@ -171,31 +175,66 @@ iwl_boot_kick(struct iwl_boot *boot, volatile uint32_t *bar, size_t bytes,
 	return true;
 }
 
-enum iwl_alive_result
+enum iwl_rx_result
 iwl_boot_wait_alive(struct iwl_boot *boot, volatile uint32_t *bar,
     size_t bytes, uint8_t version, struct iwl_alive *alive)
 {
 	if (!boot || !boot->rx || !bar || bytes < IWL_BOOT_BAR_BYTES ||
 	    !alive || version < 6 || version > 8)
-		return IWL_ALIVE_INVALID;
+		return IWL_RX_INVALID;
 	uint64_t start = timer_monotonic_ns();
 	for (unsigned int poll = 0; poll < ALIVE_MAX_POLLS; poll++) {
 		uint32_t cause = bar[INT_CAUSE / 4];
 		if (cause == UINT32_MAX || (cause & (INT_SW_ERROR | INT_HW_ERROR)))
-			return IWL_ALIVE_ERROR;
+			return IWL_RX_ERROR;
 		/* The ALIVE cause signals RFH setup. The RX payload carries status. */
 		if (!boot->rx_published && (cause & INT_ALIVE)) {
 			bar[HBUS_WRITE_POINTER / 4] = HBUS_RX_QUEUE_0 | IWL_RX_INITIAL;
 			boot->rx_published = true;
 		}
 		if (boot->rx_published) {
-			enum iwl_alive_result result = iwl_poll_alive(boot->rx, version, alive);
-			if (result != IWL_ALIVE_PENDING)
+			enum iwl_rx_result result = iwl_poll_alive(boot->rx, version, alive);
+			if (result != IWL_RX_PENDING) {
+				boot->command_ready = result == IWL_RX_OK && !alive->rfkill;
 				return result;
+			}
 		}
 		if (timer_monotonic_ns() - start >= ALIVE_TIMEOUT_NS)
 			break;
 		__asm__ volatile ("pause" : : : "memory");
 	}
-	return IWL_ALIVE_TIMEOUT;
+	return IWL_RX_TIMEOUT;
+}
+
+enum iwl_rx_result
+iwl_boot_echo(struct iwl_boot *boot, volatile uint32_t *bar, size_t bytes)
+{
+	if (!boot || !boot->rx || !boot->command_ready || boot->command_sent ||
+	    !bar || bytes < IWL_BOOT_BAR_BYTES ||
+	    boot->rx->commands[0].count != 1 ||
+	    boot->rx->first_command[0] != IWL_ECHO_CMD ||
+	    boot->rx->first_command[1] != IWL_LONG_GROUP)
+		return IWL_RX_INVALID;
+	unsigned int first = ((const volatile struct iwl_queue_memory *)boot->rx)->rx_head;
+	if (first >= IWL_RX_INITIAL)
+		return IWL_RX_INVALID;
+	uint32_t cause = bar[INT_CAUSE / 4];
+	if (cause == UINT32_MAX || (cause & (INT_SW_ERROR | INT_HW_ERROR)))
+		return IWL_RX_ERROR;
+
+	boot->command_sent = true;
+	bar[HBUS_WRITE_POINTER / 4] = (IWL_CMD_QUEUE << 16) | 1U;
+	uint64_t start = timer_monotonic_ns();
+	for (unsigned int poll = 0; poll < COMMAND_MAX_POLLS; poll++) {
+		cause = bar[INT_CAUSE / 4];
+		if (cause == UINT32_MAX || (cause & (INT_SW_ERROR | INT_HW_ERROR)))
+			return IWL_RX_ERROR;
+		enum iwl_rx_result result = iwl_poll_echo(boot->rx, first);
+		if (result != IWL_RX_PENDING)
+			return result;
+		if (timer_monotonic_ns() - start >= COMMAND_TIMEOUT_NS)
+			break;
+		__asm__ volatile ("pause" : : : "memory");
+	}
+	return IWL_RX_TIMEOUT;
 }

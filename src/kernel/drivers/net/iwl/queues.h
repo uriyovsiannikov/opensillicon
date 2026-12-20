@@ -10,6 +10,9 @@
 #define IWL_CMD_QUEUE 0U
 #define IWL_CMD_FIRST_TB 20U
 #define IWL_RX_BYTES 4096U
+#define IWL_LONG_GROUP 1U
+#define IWL_ECHO_CMD 3U
+#define IWL_ECHO_VALUE 0x12345678U
 
 /* Intel BZ transfer and completion formats, little endian on x86. */
 struct iwl_rx_desc {
@@ -65,9 +68,9 @@ bool iwl_queues_release(struct iwl_queues *q);
 bool iwl_prepare_first_command(struct iwl_queues *q, uint8_t group,
     uint8_t opcode, uint8_t version, const void *payload, size_t length);
 
-enum iwl_alive_result {
-	IWL_ALIVE_PENDING, IWL_ALIVE_OK, IWL_ALIVE_ERROR, IWL_ALIVE_INVALID,
-	IWL_ALIVE_TIMEOUT
+enum iwl_rx_result {
+	IWL_RX_PENDING, IWL_RX_OK, IWL_RX_ERROR, IWL_RX_INVALID,
+	IWL_RX_TIMEOUT
 };
 
 struct iwl_alive {
@@ -76,10 +79,12 @@ struct iwl_alive {
 };
 
 /* Inspect completed descriptors before the first RX ring wrap. */
-enum iwl_alive_result iwl_find_alive(const struct iwl_queues *q,
+enum iwl_rx_result iwl_find_alive(const struct iwl_queues *q,
     uint8_t version, struct iwl_alive *alive);
 
 /* For a live queue with only the initial batch published and no recycling. */
-enum iwl_alive_result iwl_poll_alive(const struct iwl_queue_memory *q,
+enum iwl_rx_result iwl_poll_alive(const struct iwl_queue_memory *q,
     uint8_t version, struct iwl_alive *alive);
+enum iwl_rx_result iwl_poll_echo(const struct iwl_queue_memory *q,
+    unsigned int first);
 #endif

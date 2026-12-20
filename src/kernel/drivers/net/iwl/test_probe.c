@@ -26,6 +26,7 @@ static const char *bootargs = "";
 static uint16_t command;
 static unsigned int writable_maps, command_writes;
 static bool simulate_boot;
+static bool omit_echo_reply;
 static unsigned int claims, releases, unmaps;
 static bool duplicate, map_failed;
 static char log_text[512];
@@ -40,7 +41,7 @@ uint64_t timer_monotonic_ns(void)
 			csr[0x024 / 4] |= 1U << 28;
 		} else if (!(csr[0] & 2)) {
 			assert(!(command & 4));
-			csr[0x024 / 4] |= 1U << 20;
+			csr[0x024 / 4] |= (1U << 20) | (1U << 27);
 			csr[0x008 / 4] = 0;
 		} else if (!csr[0x460 / 4]) {
 			assert(command & 4);
@@ -50,13 +51,26 @@ uint64_t timer_monotonic_ns(void)
 			memcpy(&rx_head, memory + csr[0x118 / 4] + 16, sizeof(rx_head));
 			struct iwl_queue_memory *q = (void *)(memory + rx_head -
 			    offsetof(struct iwl_queue_memory, rx_head));
-			q->data[0][0] = 148;
-			q->data[0][4] = 1;
-			q->data[0][8] = 0xfe;
-			q->data[0][9] = 0xca;
-			q->data[0][12] = 100;
-			q->used_rx[0].id = 1;
-			q->rx_head = 1;
+			if (csr[0x460 / 4] == ((512U << 16) | IWL_RX_INITIAL)) {
+				q->data[0][0] = 148;
+				q->data[0][4] = 1;
+				q->data[0][8] = 0xfe;
+				q->data[0][9] = 0xca;
+				q->data[0][12] = 100;
+				q->used_rx[0].id = 1;
+				q->rx_head = 1;
+			} else if (!omit_echo_reply) {
+				assert(csr[0x460 / 4] == 1 && q->rx_head == 1);
+				const struct iwl_cmd_desc *desc = &q->commands[0];
+				const uint8_t *request = memory + desc->tb[0].address;
+				assert(desc->count == 1 && desc->tb[0].length == 12);
+				assert(request == q->first_command);
+				q->data[1][0] = 8;
+				memcpy(q->data[1] + 4, request, 4);
+				memcpy(q->data[1] + 8, request + 8, 4);
+				q->used_rx[1].id = 2;
+				q->rx_head = 2;
+			}
 		}
 	}
 	return now += 1000000;
@@ -221,7 +235,15 @@ int main(int argc, char **argv)
 	assert(!csr[0x118 / 4] && !live && releases == claims);
 	simulate_boot = true;
 	assert(module_init() == 0 && strstr(log_text, "firmware ALIVE "));
+	assert(strstr(log_text, "ECHO_CMD response verified"));
 	assert(writable_maps == 2 && command_writes == 5 && command == 0x402);
+	assert(!live && next == 4096 && releases == claims);
+	csr[0] = 0;
+	csr[0x024 / 4] = 0;
+	csr[0x460 / 4] = 0;
+	omit_echo_reply = true;
+	assert(module_init() == 0 && strstr(log_text, "ECHO_CMD response timeout"));
+	assert(writable_maps == 3 && command_writes == 8 && command == 0x402);
 	assert(!live && next == 4096 && releases == claims);
 	free(image);
 }

@@ -7,6 +7,7 @@
 #define CSR_GP_CNTRL 0x024U
 #define CSR_HW_REV   0x028U
 #define CSR_HW_RF_ID 0x09cU
+#define CSR_RF_ENABLED (1U << 27)
 #define PCI_COMMAND 0x004U
 #define PCI_BUS_MASTER (1U << 2)
 #define PCI_INTX_DISABLE (1U << 10)
@@ -63,20 +64,39 @@ write_command(const struct pci_device_info *p, uint16_t command)
 }
 
 static void
-log_alive(enum iwl_alive_result result, const struct iwl_alive *alive)
+log_alive(enum iwl_rx_result result, const struct iwl_alive *alive)
 {
-	if (result == IWL_ALIVE_OK) {
+	if (result == IWL_RX_OK) {
 		klog("iwlprobe: firmware ALIVE ");
 		klog_u64(alive->major);
 		klog(".");
 		klog_u64(alive->minor);
 		klog(alive->rfkill ? " (RF kill active)\n" : "\n");
-	} else if (result == IWL_ALIVE_TIMEOUT) {
+	} else if (result == IWL_RX_TIMEOUT) {
 		klog("iwlprobe: firmware ALIVE timeout\n");
-	} else if (result == IWL_ALIVE_ERROR) {
+	} else if (result == IWL_RX_ERROR) {
 		klog("iwlprobe: controller or firmware reported an error\n");
 	} else {
 		klog("iwlprobe: invalid firmware ALIVE notification\n");
+	}
+}
+
+static void
+log_echo(enum iwl_rx_result result)
+{
+	switch (result) {
+	case IWL_RX_OK:
+		klog("iwlprobe: ECHO_CMD response verified\n");
+		break;
+	case IWL_RX_TIMEOUT:
+		klog("iwlprobe: ECHO_CMD response timeout\n");
+		break;
+	case IWL_RX_ERROR:
+		klog("iwlprobe: ECHO_CMD controller or firmware error\n");
+		break;
+	default:
+		klog("iwlprobe: invalid ECHO_CMD response or queue state\n");
+		break;
 	}
 }
 
@@ -109,8 +129,19 @@ try_selfload(const struct pci_device_info *pci, const struct iwl_stage *stage,
 		klog("iwlprobe: self-load kick failed\n");
 	} else {
 		struct iwl_alive alive;
-		log_alive(iwl_boot_wait_alive(&boot, address, IWL_BOOT_BAR_BYTES, version,
-		    &alive), &alive);
+		enum iwl_rx_result result = iwl_boot_wait_alive(&boot, address,
+		    IWL_BOOT_BAR_BYTES, version, &alive);
+		log_alive(result, &alive);
+		if (result == IWL_RX_OK) {
+			volatile uint32_t *csr = address;
+			uint32_t control = csr[CSR_GP_CNTRL / 4];
+			if (control == UINT32_MAX)
+				log_echo(IWL_RX_ERROR);
+			else if (alive.rfkill || !(control & CSR_RF_ENABLED))
+				klog("iwlprobe: ECHO_CMD skipped because RF kill is active\n");
+			else
+				log_echo(iwl_boot_echo(&boot, address, IWL_BOOT_BAR_BYTES));
+		}
 	}
 
 	bool stopped = iwl_boot_stop(&boot, address, IWL_BOOT_BAR_BYTES);
@@ -243,7 +274,12 @@ inspect_firmware(const uint8_t *image, size_t size, void *context)
 	bool ready = iwl_stage_prepare(&stage, &fw) &&
 	    iwl_queues_init(&queues) && iwl_context_init(&ctx, target->mac_id, &stage, &queues);
 	if (ready && selfload_requested()) {
-		try_selfload(target->pci, &stage, &queues, &ctx, fw.alive_version);
+		const uint32_t echo = IWL_ECHO_VALUE;
+		if (iwl_prepare_first_command(&queues, IWL_LONG_GROUP, IWL_ECHO_CMD, 0,
+		    &echo, sizeof(echo)))
+			try_selfload(target->pci, &stage, &queues, &ctx, fw.alive_version);
+		else
+			klog("iwlprobe: cannot prepare firmware echo command\n");
 		if (boot.owned)
 			return true;
 	}

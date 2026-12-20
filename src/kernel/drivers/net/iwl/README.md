@@ -69,6 +69,9 @@ and checks that an invalid DMA handle prevents register writes. The
 ALIVE test simulates the interrupt cause and completion posted by firmware.
 The receive queue is published after the ALIVE interrupt cause. The log shows
 `iwlprobe: firmware ALIVE <major>.<minor>` after validating the RX notification.
+After ALIVE, the diagnostic submits one `ECHO_CMD` if RF kill is clear.
+`iwlprobe: ECHO_CMD response verified` means the matching reply returned
+the four bytes sent by the host. The DMA buffers stay reserved through shutdown.
 
 Build `make live-iso IWL_FW_DIR=src/build/iwl-fw` and choose
 **OpenSillicon Live (Intel Wi-Fi firmware test)** in Limine on the matching

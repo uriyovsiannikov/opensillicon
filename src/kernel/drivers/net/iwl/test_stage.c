@@ -102,7 +102,7 @@ test_context(const struct iwl_stage *stage)
 	struct iwl_boot boot = {0};
 	uint32_t bar[0x464 / 4] = {0x100};
 	struct iwl_alive alive;
-	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_INVALID);
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_RX_INVALID);
 	assert(!iwl_boot_kick(&boot, bar, 0x128, stage, &queues, &ctx));
 	struct iwl_context stale = ctx;
 	stale.buffer.generation++;
@@ -115,16 +115,16 @@ test_context(const struct iwl_stage *stage)
 	assert(bar[0x128 / 4] == stage->iml_size);
 	assert(!iwl_boot_kick(&boot, bar, sizeof(bar), stage, &queues, &ctx));
 	assert(!iwl_context_release(&ctx) && !iwl_queues_release(&queues));
-	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_TIMEOUT);
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_RX_TIMEOUT);
 	assert(!bar[0x460 / 4] && boot.owned == 6);
 	bar[0x008 / 4] = (1U << 29) | 1U;
-	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_ERROR);
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_RX_ERROR);
 	assert(!bar[0x460 / 4] && boot.owned == 6);
 	bar[0x008 / 4] = 0;
 	boot_cause = &bar[0x008 / 4];
 	rx_doorbell = &bar[0x460 / 4];
 	boot_rx = queues.cpu;
-	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_OK);
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_RX_OK);
 	assert(alive.major == 100 && boot.owned == 6);
 	boot_cause = NULL;
 	for (unsigned int i = 0; i < boot.owned; i++) {
