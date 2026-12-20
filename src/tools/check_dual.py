@@ -97,7 +97,7 @@ def protected_hash(disk, parts):
     return digest.digest()
 
 
-def boot(disk, work, qemu, ovmf, iso, variables, mode):
+def boot(disk, work, qemu, ovmf, iso, variables, mode, before_select=None, before_confirm=None):
     nvram = work / "vars.fd"
     shutil.copyfile(variables, nvram)
     log = work / mode
@@ -111,7 +111,7 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
                "-drive", f"file={disk},if=none,id=d,format=raw{overlay}",
                "-device", "nvme,drive=d,serial=DUALTEST", "-nic", "none",
                "-display", "none", "-serial", f"file:{log}", "-monitor", "stdio"]
-    if mode in ("install", "reject"):
+    if mode in ("install", "reject", "cancel", "changed"):
         command.extend(["-cdrom", iso, "-boot", "order=d"])
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as vm:
         def wait_for(marker, timeout=60):
@@ -152,14 +152,25 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
                 wait_for(b"Run /init as init process", 90)
                 return
             wait_for(b"Dual boot: select prepared disk")
+            if before_select:
+                before_select()
             key("ret")
             if mode == "reject":
                 wait_for(b"Need one unused ESP")
                 return
             wait_for(b"FORMAT nvme0n1p3 nvme0n1p4")
+            if mode == "cancel":
+                key("esc")
+                wait_for(b"Installation cancelled")
+                return
+            if before_confirm:
+                before_confirm()
             for char in "FORMAT nvme0n1p3 nvme0n1p4":
                 key("spc" if char == " " else "shift-" + char.lower() if char.isupper() else char)
             key("ret")
+            if mode == "changed":
+                wait_for(b"INSTALLATION FAILED at rechecking prepared partitions")
+                return
             wait_for(b"INSTALLATION COMPLETE", 180)
         finally:
             vm.terminate()

@@ -71,3 +71,8 @@ dual-check: check-ovmf live-iso
 	$(BUILD_DIR)/test_esp
 	python3 src/tools/check_dual.py "$(QEMU)" "$(OVMF_CODE)" \
 		"$(BUILD_DIR)/opensillicon-live.iso" "$(OVMF_VARS)"
+
+.PHONY: preinstall-check
+preinstall-check: check-ovmf live-iso
+	python3 src/tools/check_preinstall.py "$(QEMU)" "$(OVMF_CODE)" \
+		"$(BUILD_DIR)/opensillicon-live.iso" "$(OVMF_VARS)"
