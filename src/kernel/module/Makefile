@@ -58,6 +58,9 @@ iwl-check: $(if $(IWL_FW_DIR),root)
 	$(BUILD_DIR)/test_iwl
 	$(IWL_TEST_CC) $(IWL_DIR)/firmware.c $(IWL_DIR)/test_firmware.c -o $(BUILD_DIR)/test_iwl_fw
 	$(BUILD_DIR)/test_iwl_fw $(firstword $(IWL_FW_FILES))
+	$(IWL_TEST_CC) -DKERNEL_SPINLOCK_HOST_TEST $(IWL_DIR)/test_stage.c $(IWL_DIR)/stage.c \
+		$(IWL_DIR)/firmware.c src/kernel/mm/dma.c -o $(BUILD_DIR)/test_iwl_stage
+	$(BUILD_DIR)/test_iwl_stage $(firstword $(IWL_FW_FILES))
 	$(IWL_TEST_CC) -DKERNEL_SPINLOCK_HOST_TEST -ffunction-sections -fdata-sections -Wl,--gc-sections \
 		$(IWL_DIR)/test_root.c $(IWL_DIR)/firmware.c src/kernel/fs/vfs/vfs.c \
 		src/kernel/fs/silliconfs/silliconfs.c src/kernel/proc/fd.c src/kernel/module/loader.c \
