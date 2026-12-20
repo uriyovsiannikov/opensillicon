@@ -13,7 +13,7 @@ CYCLONE_STACK_OBJECTS := $(addprefix $(BUILD_DIR)/cyclone/,$(CYCLONE_STACK_SOURC
 	$(BUILD_DIR)/cyclone/common/cpu_endian.o
 
 $(BUILD_DIR)/cyclone/cyclone_net.o: src/kernel/net/cyclonetcp/opensillicon/cyclone_net.c \
-		src/include/kernel/cyclone_net.h \
+		src/include/kernel/cyclone_net.h src/include/kernel/smp.h \
 		src/kernel/net/cyclonetcp/opensillicon/net_config.h \
 		src/kernel/net/cyclonetcp/opensillicon/os_port_config.h | $(BUILD_DIR)
 	mkdir -p $(@D)

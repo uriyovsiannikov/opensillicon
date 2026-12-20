@@ -7,7 +7,7 @@
 struct process;
 struct scheduler_cpu;
 struct address_space;
-#define SMP_MAX_CPUS 8U
+#define SMP_MAX_CPUS 16U
 #define SMP_STACK_SIZE 16384U
 #define SMP_AP_IDLE_TIMER_VECTOR 0x31U
 #define SMP_WORK_IPI_VECTOR 0xf1U
