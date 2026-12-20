@@ -73,6 +73,13 @@ dual-check: check-ovmf live-iso
 		"$(BUILD_DIR)/opensillicon-live.iso" "$(OVMF_VARS)"
 
 .PHONY: preinstall-check
-preinstall-check: check-ovmf live-iso
+preinstall-check: check-ovmf live-iso format-errors-check
 	python3 src/tools/check_preinstall.py "$(QEMU)" "$(OVMF_CODE)" \
 		"$(BUILD_DIR)/opensillicon-live.iso" "$(OVMF_VARS)"
+
+.PHONY: format-errors-check
+format-errors-check: | $(BUILD_DIR)
+	$(CC) -std=c11 -Wall -Wextra -Werror -Isrc/include src/user/storage/test_format_errors.c \
+		src/user/storage/esp.c src/user/storage/newfs.c src/user/storage/encoding.c \
+		-o $(BUILD_DIR)/test_format_errors
+	$(BUILD_DIR)/test_format_errors
