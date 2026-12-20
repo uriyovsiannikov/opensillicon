@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "context.h"
+#include "boot.h"
 #include "test_memory.h"
 
 static uint64_t
@@ -39,6 +39,27 @@ test_context(const struct iwl_stage *stage)
 	assert(read64(s + 8) == 0xf0000);
 	assert(read64(s + 48) == queues.base);
 	assert(!memcmp(s + 124, &stage->map, sizeof(stage->map)));
+	struct iwl_boot boot = {0};
+	uint32_t bar[0x130 / 4] = {0x100};
+	assert(!iwl_boot_kick(&boot, bar, 0x128, stage, &queues, &ctx));
+	struct iwl_context stale = ctx;
+	stale.buffer.generation++;
+	assert(!iwl_boot_kick(&boot, bar, sizeof(bar), stage, &queues, &stale));
+	assert(!boot.owned && bar[0] == 0x100 && !bar[0x118 / 4]);
+	assert(iwl_boot_kick(&boot, bar, sizeof(bar), stage, &queues, &ctx));
+	assert(boot.owned == 6 && bar[0] == 0x102);
+	assert(bar[0x118 / 4] == ctx.address && !bar[0x11c / 4]);
+	assert(bar[0x120 / 4] == stage->iml_address && !bar[0x124 / 4]);
+	assert(bar[0x128 / 4] == stage->iml_size);
+	assert(!iwl_boot_kick(&boot, bar, sizeof(bar), stage, &queues, &ctx));
+	assert(!iwl_context_release(&ctx) && !iwl_queues_release(&queues));
+	for (unsigned int i = 0; i < boot.owned; i++) {
+		struct dma_buffer_info info;
+		assert(!dma_buffer_query(boot.buffers[i], &info));
+	}
+	/* Simulate a stopped controller. No hardware accesses this test arena. */
+	bar[0] = 0;
+	assert(iwl_boot_reclaim_stopped(&boot) && !boot.owned);
 	assert(iwl_context_release(&ctx) && iwl_queues_release(&queues));
 	assert(live == 4);
 }

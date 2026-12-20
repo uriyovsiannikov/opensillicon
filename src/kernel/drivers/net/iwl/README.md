@@ -60,3 +60,15 @@ places UMAC before LMAC. The [v2 boot path](https://github.com/torvalds/linux/bl
 also needs receive and command rings and peripheral scratch storage before
 the device can use the map. The host DMA test uses the kernel allocator
 with simulated physical pages and checks each allocation failure.
+
+## Self-load test
+
+`iwl_boot_kick` hands all six allocations to the device before publishing
+the context and IML addresses. The host test uses simulated BAR0 storage
+and checks that an invalid DMA handle prevents register writes. The
+ALIVE parser accepts a CPU-owned snapshot from the initial RX ring.
+
+The physical probe still uses read-only MMIO. Before enabling self-load
+on hardware, implement device initialization, RX publication, interrupt
+handling and a verified stop/reset path. A timeout alone cannot justify
+returning DMA memory to the allocator.
