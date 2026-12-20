@@ -204,6 +204,27 @@ static int config_read(void *context, uint64_t offset, void *buffer, size_t size
 	return 0;
 }
 
+/* Only match an ESP formatted by this installer for this exact root.
+ * The generated Limine config fits in a single sector, including after updates. */
+int
+esp_matches_root(const struct storage_io *io, const uint8_t root_uuid[16])
+{
+	struct fat_state fs = {0};
+	struct fat_file file;
+	uint8_t sector[4096];
+	char expected[512];
+	int length = esp_limine_config(expected, sizeof(expected), root_uuid);
+	if (length < 0 || !io || !io->read || fat_open(&fs, io))
+		return 0;
+	int match = !read_at(io, cluster_offset(&fs, 4), sector, io->sector) &&
+	    !find_short(&fs, sector, "LIMINE~1CNF", &file) &&
+	    le32(sector + file.dir_offset + 28) == (uint32_t)length &&
+	    !read_at(io, cluster_offset(&fs, file.first_cluster), sector, io->sector) &&
+	    !memcmp(sector, expected, length);
+	free(fs.fat);
+	return match;
+}
+
 int esp_update_boot(const struct storage_io *io, const struct esp_file *kernel,
     const struct esp_file *initramfs, const uint8_t root_uuid[16])
 {
@@ -215,6 +236,8 @@ int esp_update_boot(const struct storage_io *io, const struct esp_file *kernel,
 	int length = esp_limine_config(config, sizeof(config), root_uuid);
 	if (length < 0)
 		return length;
+	if (!esp_matches_root(io, root_uuid))
+		return -EINVAL;
 	struct esp_file config_file = {
 	    .context = config, .bytes = (uint64_t)length, .read = config_read};
 	struct file_change kernel_change = {.source = kernel};

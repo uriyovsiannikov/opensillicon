@@ -221,31 +221,54 @@ static int running_driver_api(unsigned *major, unsigned *minor)
 }
 static int locate_esp(char path[64], uint8_t root_uuid[16])
 {
-	char uuid[40];
+	char uuid[sizeof("PARTUUID=") + 36];
 	if (bootarg_value("root", uuid, sizeof(uuid)) || strncmp(uuid, "PARTUUID=", 9) ||
 	    !uuid_parse(uuid + 9, strlen(uuid + 9), root_uuid)) return -1;
 	const uint8_t esp_type[16] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b};
 	char root_parent[32] = {0};
-	for (unsigned d = 0; d < STORAGE_DISK_COUNT; d++) for (unsigned p = 1; p < 17; p++) {
+	for (unsigned d = 0; d < STORAGE_DISK_COUNT; d++) {
 		char disk[32];
 		storage_disk_path(d, disk);
-		snprintf(path, 64, "%sp%u", disk, p);
-		int fd = open(path, O_RDONLY); if (fd < 0) continue;
-		struct os_disk_partinfo info;
-		int ok = ioctl(fd, DIOCGPARTINFO, &info) == 0; close(fd);
-		if (ok && !memcmp(info.uuid, root_uuid, 16)) { memcpy(root_parent, info.parent, sizeof(root_parent)); goto sibling; }
+		int parent_fd = open(disk, O_RDONLY);
+		if (parent_fd < 0)
+			continue;
+		close(parent_fd);
+		for (unsigned p = 1; p <= 128; p++) {
+			snprintf(path, 64, "%sp%u", disk, p);
+			int fd = open(path, O_RDONLY);
+			if (fd < 0)
+				continue;
+			struct os_disk_partinfo info;
+			int ok = ioctl(fd, DIOCGPARTINFO, &info) == 0;
+			close(fd);
+			if (ok && !memcmp(info.uuid, root_uuid, 16)) {
+				memcpy(root_parent, info.parent, sizeof(root_parent));
+				goto sibling;
+			}
+		}
 	}
 	return -1;
 sibling:
-	for (unsigned p = 1; p < 17; p++) {
-		snprintf(path, 64, "/dev/%.31sp%u", root_parent, p);
-		int fd = open(path, O_RDONLY); if (fd < 0) continue;
+	path[0] = 0;
+	for (unsigned p = 1; p <= 128; p++) {
+		char candidate[64];
+		snprintf(candidate, sizeof(candidate), "/dev/%.31sp%u", root_parent, p);
+		struct storage_device device;
+		if (storage_open(&device, candidate, 0))
+			continue;
 		struct os_disk_partinfo info;
-		int ok = ioctl(fd, DIOCGPARTINFO, &info) == 0; close(fd);
-		if (ok && !memcmp(info.parent, root_parent, sizeof(root_parent)) &&
-		    !memcmp(info.type_uuid, esp_type, 16)) return 0;
+		int match = ioctl(device.fd, DIOCGPARTINFO, &info) == 0 &&
+		    !memcmp(info.parent, root_parent, sizeof(root_parent)) &&
+		    !memcmp(info.type_uuid, esp_type, 16) &&
+		    esp_matches_root(&device.io, root_uuid);
+		storage_close(&device);
+		if (match) {
+			if (*path)
+				return -1;
+			strcpy(path, candidate);
+		}
 	}
-	return -1;
+	return *path ? 0 : -1;
 }
 static int usage(void)
 {
