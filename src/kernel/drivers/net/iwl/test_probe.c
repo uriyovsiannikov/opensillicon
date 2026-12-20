@@ -1,4 +1,5 @@
 #include "stage.h"
+#include "boot.h"
 #include <assert.h>
 #include <string.h>
 #include "kernel/driver_api.h"
@@ -18,12 +19,48 @@ static struct pci_device_info card = {
 	.command = 2
 };
 static uint32_t subsystem = 0x00748086;
-static uint32_t csr[40] = {[0x28 / 4] = 0x461, [0x9c / 4] = 0x10a100};
+static uint32_t csr[IWL_BOOT_BAR_BYTES / 4] = {
+	[0x28 / 4] = 0x461, [0x9c / 4] = 0x10a100
+};
+static const char *bootargs = "";
+static uint16_t command;
+static unsigned int writable_maps, command_writes;
+static bool simulate_boot;
 static unsigned int claims, releases, unmaps;
 static bool duplicate, map_failed;
 static char log_text[512];
 
 uint32_t kernel_driver_api_version(void) { return KERNEL_DRIVER_API_VERSION; }
+const char *kernel_info_bootargs(void) { return bootargs; }
+uint64_t timer_monotonic_ns(void)
+{
+	static uint64_t now;
+	if (simulate_boot) {
+		if (csr[0x024 / 4] & (1U << 29)) {
+			csr[0x024 / 4] |= 1U << 28;
+		} else if (!(csr[0] & 2)) {
+			assert(!(command & 4));
+			csr[0x024 / 4] |= 1U << 20;
+			csr[0x008 / 4] = 0;
+		} else if (!csr[0x460 / 4]) {
+			assert(command & 4);
+			csr[0x008 / 4] = 1;
+		} else {
+			uint64_t rx_head;
+			memcpy(&rx_head, memory + csr[0x118 / 4] + 16, sizeof(rx_head));
+			struct iwl_queue_memory *q = (void *)(memory + rx_head -
+			    offsetof(struct iwl_queue_memory, rx_head));
+			q->data[0][0] = 148;
+			q->data[0][4] = 1;
+			q->data[0][8] = 0xfe;
+			q->data[0][9] = 0xca;
+			q->data[0][12] = 100;
+			q->used_rx[0].id = 1;
+			q->rx_head = 1;
+		}
+	}
+	return now += 1000000;
+}
 static unsigned int requests;
 void klog_u64(uint64_t value) { (void)value; }
 
@@ -53,8 +90,22 @@ bool pci_config_read(uint16_t segment, uint8_t bus, uint8_t device,
     uint8_t function, uint16_t offset, unsigned int width, uint32_t *value)
 {
 	assert(!segment && !bus && device == 20 && function == 3);
-	assert(offset == 0x2c && width == 32);
-	*value = subsystem;
+	if (offset == 4 && width == 16)
+		*value = command;
+	else {
+		assert(offset == 0x2c && width == 32);
+		*value = subsystem;
+	}
+	return true;
+}
+
+bool pci_config_write(uint16_t segment, uint8_t bus, uint8_t device,
+    uint8_t function, uint16_t offset, unsigned int width, uint32_t value)
+{
+	assert(!segment && !bus && device == 20 && function == 3);
+	assert(offset == 4 && width == 16 && releases < claims);
+	command_writes++;
+	command = value;
 	return true;
 }
 
@@ -79,9 +130,20 @@ bool pci_mmio_map_readonly(const struct pci_device_lease *d,
     struct pci_mmio_lease *mapping)
 {
 	assert(d->generation == claims && bar->base == 0x4019274000ULL);
-	assert(offset == 0 && length == sizeof(csr));
+	assert(offset == 0 && length == 0xa0);
 	mapping->generation = claims;
 	return !map_failed;
+}
+
+bool pci_mmio_map(const struct pci_device_lease *d,
+    const struct pci_bar_resource *bar, uint64_t offset, size_t length,
+    struct pci_mmio_lease *mapping)
+{
+	assert(d->generation == claims && bar->base == 0x4019274000ULL);
+	assert(offset == 0 && length == sizeof(csr));
+	writable_maps++;
+	mapping->generation = claims;
+	return true;
 }
 
 bool pci_mmio_lease_address(const struct pci_mmio_lease *mapping, volatile void **p)
@@ -150,6 +212,16 @@ int main(int argc, char **argv)
 		assert(!live && next == 4096 && releases == claims);
 	}
 	assert(module_init() == 0 && strstr(log_text, "context v2 prepared and released"));
+	assert(!live && next == 4096 && releases == claims);
+	bootargs = "no-iwl-selfload iwl-selfload-extra";
+	assert(module_init() == 0 && !writable_maps && !command_writes);
+	bootargs = "quiet\tiwl-selfload debug";
+	assert(module_init() == 0 && strstr(log_text, "controller setup failed"));
+	assert(writable_maps == 1 && command_writes == 2 && command == 0x402);
+	assert(!csr[0x118 / 4] && !live && releases == claims);
+	simulate_boot = true;
+	assert(module_init() == 0 && strstr(log_text, "firmware ALIVE "));
+	assert(writable_maps == 2 && command_writes == 5 && command == 0x402);
 	assert(!live && next == 4096 && releases == claims);
 	free(image);
 }

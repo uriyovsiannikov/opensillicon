@@ -61,14 +61,19 @@ also needs receive and command rings and peripheral scratch storage before
 the device can use the map. The host DMA test uses the kernel allocator
 with simulated physical pages and checks each allocation failure.
 
-## Self-load test
+## Self-load diagnostic
 
 `iwl_boot_kick` hands all six allocations to the device before publishing
 the context and IML addresses. The host test uses simulated BAR0 storage
 and checks that an invalid DMA handle prevents register writes. The
-ALIVE parser accepts a CPU-owned snapshot from the initial RX ring.
+ALIVE test simulates the interrupt cause and completion posted by firmware.
+The receive queue is published after the ALIVE interrupt cause. The log shows
+`iwlprobe: firmware ALIVE <major>.<minor>` after validating the RX notification.
 
-The physical probe still uses read-only MMIO. Before enabling self-load
-on hardware, implement device initialization, RX publication, interrupt
-handling and a verified stop/reset path. A timeout alone cannot justify
-returning DMA memory to the allocator.
+Build `make live-iso IWL_FW_DIR=src/build/iwl-fw` and choose
+**OpenSillicon Live (Intel Wi-Fi firmware test)** in Limine on the matching
+laptop. On an installed system use `iwl-selfload` on the Limine kernel command
+line. A regular boot runs the read-only probe. The self-load diagnostic uses polled interrupt
+causes, stops DMA after the test and disables PCI bus mastering. It keeps
+unconfirmed DMA allocations reserved until reboot. This diagnostic ends
+before network interface setup.

@@ -570,6 +570,9 @@ $(BUILD_DIR)/opensillicon.iso $(BUILD_DIR)/opensillicon-live.iso: \
 	if [ '$(@F)' = opensillicon-live.iso ]; then \
 		cp '$(LIVE_ROOT_IMAGE)' "$$tree/boot/root.img"; \
 		{ printf 'timeout: 10\n'; entry 'OpenSillicon Live' ''; \
+		  if [ -n '$(IWL_FW_FILES)' ]; then \
+		      entry 'OpenSillicon Live (Intel Wi-Fi firmware test)' iwl-selfload; \
+		  fi; \
 		  entry 'OpenSillicon Dual Boot (prepared partitions)' installer-dual; \
 		  entry 'OpenSillicon Installer (erase whole disk)' installer; } > "$$tree/limine.conf"; \
 	else \

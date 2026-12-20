@@ -1,6 +1,7 @@
 #include "kernel/module.h"
 #include "kernel/heap.h"
 #include "kernel/driver_api.h"
+#include "kernel/sysinfo.h"
 #include "kernel/udp_socket.h"
 #include "kernel/cyclone_net.h"
 #include "kernel/network_service.h"
@@ -59,6 +60,7 @@ kernel_driver_api_export(void)
 		{"kernel_driver_network_attach", (const void *)(uintptr_t)kernel_driver_network_attach},
 		{"kernel_driver_firmware", (const void *)(uintptr_t)kernel_driver_firmware},
 		{"kernel_driver_api_version", (const void *)(uintptr_t)kernel_driver_api_version},
+		{"kernel_info_bootargs", (const void *)(uintptr_t)kernel_info_bootargs},
 		{"klog_u64", (const void *)(uintptr_t)klog_u64},
 		{"dma_alloc", (const void *)(uintptr_t)dma_alloc},
 		{"dma_buffer_query", (const void *)(uintptr_t)dma_buffer_query},
