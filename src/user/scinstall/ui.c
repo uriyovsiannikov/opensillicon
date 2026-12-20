@@ -98,11 +98,11 @@ enter(int key)
 }
 
 int
-ui_choose_disk(const struct disk_choice *disks, size_t count)
+ui_choose_disk(const struct disk_choice *disks, size_t count, bool dual)
 {
 	size_t selected = 0;
 	for (;;) {
-		frame("Select a target disk");
+		frame(dual ? "Dual boot: select prepared disk" : "Erase entire disk: select target");
 		if (!count)
 			row(4, "No SATA or NVMe disks available.");
 		for (size_t i = 0; i < count; i++) {
@@ -202,7 +202,7 @@ ui_clear_progress(void)
 }
 
 int
-ui_confirm(const char *phrase)
+ui_confirm(const char *phrase, bool dual)
 {
 	char answer[64] = {0}, prompt[96];
 	size_t length = 0, overflow = 0;
@@ -210,8 +210,9 @@ ui_confirm(const char *phrase)
 	curs_set(1);
 	int confirmed = 0;
 	for (;;) {
-		status("Confirm disk erasure");
-		row(3, "All partitions on this disk will be replaced.");
+		status(dual ? "Confirm partition formatting" : "Confirm disk erasure");
+		row(3, dual ? "Only the two listed partitions will be erased." :
+		    "All partitions on this disk will be replaced.");
 		row(LINES - 4, prompt);
 		row(LINES - 2, "Enter: confirm   Esc: cancel");
 		row(LINES - 3, answer);

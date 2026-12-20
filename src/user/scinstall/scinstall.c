@@ -15,6 +15,7 @@
 #include "../storage/storage.h"
 #include "../storage/install_copy.h"
 #include "ui.h"
+#include "dual.h"
 
 #define TARGET "/mnt"
 static FILE *journal;
@@ -117,12 +118,12 @@ read_disks(struct disk_choice disks[STORAGE_DISK_COUNT])
 }
 
 static int
-choose_disk(char path[32])
+choose_disk(char path[32], bool dual)
 {
 	struct disk_choice disks[STORAGE_DISK_COUNT] = {0};
 	size_t count = read_disks(disks);
 	if (ui_active()) {
-		int selected = ui_choose_disk(disks, count);
+		int selected = ui_choose_disk(disks, count, dual);
 		if (selected == UI_DISK_CANCELLED)
 			return 1;
 		if (selected < 0)
@@ -267,10 +268,15 @@ save_journal(void)
 int
 main(int argc, char **argv)
 {
-	int preview = argc == 3 && !strcmp(argv[1], "-N");
+	bool dual = argc > 1 && !strcmp(argv[1], "--dual");
+	if (dual) {
+		argc--;
+		argv++;
+	}
+	bool preview = argc == 3 && !strcmp(argv[1], "-N");
 	bool text = argc == 2 && !strcmp(argv[1], "--text");
 	if (argc != 1 && !preview && !text) {
-		fputs("usage: scinstall [--text | -N disk]\n", stderr);
+		fputs("usage: scinstall [--dual] [--text | -N disk]\n", stderr);
 		return 2;
 	}
 	if (geteuid() != 0) {
@@ -292,10 +298,12 @@ main(int argc, char **argv)
 	}
 	if (!preview && !text)
 		(void)ui_open();
-	note("OpenSillicon Installer - UEFI/GPT, whole disk\n");
-	note("All data on the selected disk will be replaced.\n");
+	if (dual)
+		note("Dual boot: preserve GPT and use two prepared partitions.\n");
+	else
+		note("Whole disk: all data on the selected disk will be replaced.\n");
 	char answer[128], path[32];
-	int selection = preview ? disk_path(argv[2], path) : choose_disk(path);
+	int selection = preview ? disk_path(argv[2], path) : choose_disk(path, dual);
 	if (selection) {
 		bool terminal_error = ui_active() && selection < 0;
 		ui_close();
@@ -313,7 +321,9 @@ main(int argc, char **argv)
 	struct storage_device d = {.fd = -1};
 	struct os_disk_partinfo original;
 	char model[41] = {0}, ident[256] = {0};
-	struct gpt_layout plan;
+	struct gpt_layout plan = {0};
+	struct dual_targets targets;
+	char root_path[40], esp_path[40], inode_text[16], uuid[37];
 	struct sfs_layout fsplan;
 	struct install_tree tree = {0};
 	int mounted = 0, error = storage_open(&d, path, 0);
@@ -327,8 +337,32 @@ main(int argc, char **argv)
 	    (ioctl(d.fd, DIOCGMODEL, model) != 0 ||
 		ioctl(d.fd, DIOCGIDENT, ident) != 0))
 		error = -errno;
-	if (!error)
+	if (!error && dual) {
+		stage = "prepared partition selection";
+		error = dual_find(path, &targets);
+		if (error) {
+			note("Need one unused ESP and one unused SilliconFS partition.\n");
+			note("No GPT or filesystem writes.\n");
+			goto failed;
+		}
+		plan.root_sectors = targets.root.media_bytes / d.io.sector;
+	} else if (!error)
 		error = gpt_layout_plan(&d.io, 512, &plan);
+	if (error)
+		goto failed;
+	snprintf(root_path, sizeof(root_path), "%sp%u", path,
+	    dual ? targets.root.partition_number : 2U);
+	snprintf(esp_path, sizeof(esp_path), "%sp%u", path,
+	    dual ? targets.esp.partition_number : 1U);
+	if (dual) {
+		stage = "EFI partition preflight";
+		uuid_format(targets.root.uuid, uuid);
+		char *check[] = {"/bin/installboot", "-N", "-r", uuid, esp_path, NULL};
+		error = run(check);
+		if (error)
+			goto failed;
+	}
+	stage = "preflight";
 	unsigned char probe[4096];
 	if (!error)
 		error = d.io.read(d.io.context, 0, probe, d.io.sector);
@@ -362,10 +396,15 @@ main(int argc, char **argv)
 		goto failed;
 	note("Target: %s | %s | serial=%s | %llu bytes\n", path, model, ident,
 	    (unsigned long long)d.io.bytes);
-	note("Plan: GPT; p1 EFI 512 MiB; p2 SilliconFS %llu MiB, %u inodes\n",
-	    (unsigned long long)(plan.root_sectors * d.io.sector /
-		(1024 * 1024)),
-	    inodes);
+	if (dual) {
+		note("Keep GPT and all other partitions.\n");
+		note("Format EFI: %s (%llu MiB)\n", esp_path,
+		    (unsigned long long)(targets.esp.media_bytes >> 20));
+		note("Format root: %s (%llu MiB)\n", root_path,
+		    (unsigned long long)(targets.root.media_bytes >> 20));
+	} else
+		note("New GPT, EFI 512 MiB, SilliconFS %llu MiB, %u inodes\n",
+		    (unsigned long long)(plan.root_sectors * d.io.sector >> 20), inodes);
 	note(
 	    "Source: %u entries, %llu file bytes\n",
 	    (unsigned)tree.count, (unsigned long long)tree.file_bytes);
@@ -377,12 +416,16 @@ main(int argc, char **argv)
 		return 0;
 	}
 	char confirmation[64];
-	snprintf(confirmation, sizeof(confirmation), "ERASE %s", path);
+	if (dual)
+		snprintf(confirmation, sizeof(confirmation), "FORMAT %s %s",
+		    esp_path + 5, root_path + 5);
+	else
+		snprintf(confirmation, sizeof(confirmation), "ERASE %s", path);
 	int confirmed;
 	if (ui_active()) {
-		confirmed = ui_confirm(confirmation);
+		confirmed = ui_confirm(confirmation, dual);
 	} else {
-		note("To erase this disk, type: %s\nConfirmation: ", confirmation);
+		note("To confirm, type: %s\nConfirmation: ", confirmation);
 		confirmed = !line(answer, sizeof(answer)) && !strcmp(answer, confirmation);
 	}
 	if (confirmed <= 0) {
@@ -415,15 +458,21 @@ main(int argc, char **argv)
 	if (error)
 		goto failed;
 	storage_close(&d);
-	stage = "GPT creation";
-	note("[1/7] %s\n", stage);
-	char *gpart[] = {"/bin/gpart", "bootlayout", "-F", path, NULL};
-	error = run(gpart);
+	if (dual) {
+		stage = "rechecking prepared partitions";
+		note("[1/7] %s\n", stage);
+		struct dual_targets current_targets;
+		error = dual_find(path, &current_targets);
+		if (!error && memcmp(&targets, &current_targets, sizeof(targets)))
+			error = -EAGAIN;
+	} else {
+		stage = "GPT creation";
+		note("[1/7] %s\n", stage);
+		char *gpart[] = {"/bin/gpart", "bootlayout", "-F", path, NULL};
+		error = run(gpart);
+	}
 	if (error)
 		goto failed;
-	char root_path[40], esp_path[40], inode_text[16], uuid[37];
-	snprintf(root_path, sizeof(root_path), "%sp2", path);
-	snprintf(esp_path, sizeof(esp_path), "%sp1", path);
 	int fd = open(root_path, O_RDONLY);
 	if (fd < 0) {
 		error = -errno;
@@ -434,6 +483,10 @@ main(int argc, char **argv)
 	close(fd);
 	if (error)
 		goto failed;
+	if (dual && memcmp(&rootinfo, &targets.root, sizeof(rootinfo))) {
+		error = -EAGAIN;
+		goto failed;
+	}
 	uuid_format(rootinfo.uuid, uuid);
 	note("Root PARTUUID=%s\n", uuid);
 	snprintf(inode_text, sizeof(inode_text), "%u", inodes);
@@ -463,6 +516,11 @@ main(int argc, char **argv)
 		goto failed;
 	stage = "UEFI boot installation";
 	note("[5/7] %s\n", stage);
+	if (dual) {
+		error = dual_check_esp(esp_path, &targets.esp);
+		if (error)
+			goto failed;
+	}
 	char *boot[] = {"/bin/installboot", "-F", "-r", uuid, esp_path, NULL};
 	error = run(boot);
 	if (error)
@@ -489,6 +547,8 @@ main(int argc, char **argv)
 	note(
 	    "INSTALLATION COMPLETE: %s\nRemove the Live USB before booting the installed system.\n",
 	    path);
+	if (dual)
+		note("UEFI: select %s /EFI/BOOT/BOOTX64.EFI\n", esp_path);
 	bool reboot_now;
 	if (ui_active()) {
 		reboot_now = ui_reboot();
