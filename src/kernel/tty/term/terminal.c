@@ -2,6 +2,7 @@
 #include "kernel/terminal.h"
 #include "kernel/fd.h"
 
+#define KEY_ESCAPE 0x01U
 #define KEY_SHIFT_LEFT 0x2aU
 #define KEY_SHIFT_RIGHT 0x36U
 #define KEY_CONTROL 0x1dU
@@ -648,6 +649,10 @@ terminal_key_event(struct terminal_key_event event)
 			default: break;
 			}
 		}
+		return;
+	}
+	if (terminal->raw_mode && code == KEY_ESCAPE) {
+		(void)queue_token(terminal, 0x1b);
 		return;
 	}
 	if (terminal->raw_mode && !alt_down && !control_down &&
