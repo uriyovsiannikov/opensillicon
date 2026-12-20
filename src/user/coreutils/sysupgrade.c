@@ -226,8 +226,10 @@ static int locate_esp(char path[64], uint8_t root_uuid[16])
 	    !uuid_parse(uuid + 9, strlen(uuid + 9), root_uuid)) return -1;
 	const uint8_t esp_type[16] = {0x28,0x73,0x2a,0xc1,0x1f,0xf8,0xd2,0x11,0xba,0x4b,0,0xa0,0xc9,0x3e,0xc9,0x3b};
 	char root_parent[32] = {0};
-	for (unsigned d = 0; d < 8; d++) for (unsigned p = 1; p < 17; p++) {
-		snprintf(path, 64, "/dev/ada%up%u", d, p);
+	for (unsigned d = 0; d < STORAGE_DISK_COUNT; d++) for (unsigned p = 1; p < 17; p++) {
+		char disk[32];
+		storage_disk_path(d, disk);
+		snprintf(path, 64, "%sp%u", disk, p);
 		int fd = open(path, O_RDONLY); if (fd < 0) continue;
 		struct os_disk_partinfo info;
 		int ok = ioctl(fd, DIOCGPARTINFO, &info) == 0; close(fd);
@@ -235,8 +237,8 @@ static int locate_esp(char path[64], uint8_t root_uuid[16])
 	}
 	return -1;
 sibling:
-	for (unsigned d = 0; d < 8; d++) for (unsigned p = 1; p < 17; p++) {
-		snprintf(path, 64, "/dev/ada%up%u", d, p);
+	for (unsigned p = 1; p < 17; p++) {
+		snprintf(path, 64, "/dev/%.31sp%u", root_parent, p);
 		int fd = open(path, O_RDONLY); if (fd < 0) continue;
 		struct os_disk_partinfo info;
 		int ok = ioctl(fd, DIOCGPARTINFO, &info) == 0; close(fd);

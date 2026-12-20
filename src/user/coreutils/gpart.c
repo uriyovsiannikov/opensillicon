@@ -10,7 +10,7 @@ static int
 usage(void)
 {
 	fputs(
-	    "usage: gpart bootlayout [-N | -F] [-e esp-MiB] /dev/ada0\n"
+	    "usage: gpart bootlayout [-N | -F] [-e esp-MiB] disk\n"
 	    "  Creates EFI + SilliconFS partitions; -N previews, -F replaces disk partition tables.\n",
 	    stderr);
 	return 2;
@@ -70,11 +70,8 @@ main(int argc, char **argv)
 		else
 			path = argv[i];
 	}
-	if (!path || strncmp(path, "/dev/ada", 8) != 0 || !path[8])
+	if (!storage_valid_path(path, 0))
 		return usage();
-	for (const char *p = path + 8; *p; p++)
-		if (*p < '0' || *p > '9')
-			return usage();
 	struct storage_device device;
 	int error = storage_open(&device, path, format);
 	if (error) {

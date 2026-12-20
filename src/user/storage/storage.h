@@ -2,6 +2,12 @@
 #define OPENSILLICON_STORAGE_H
 #include <stddef.h>
 #include <stdint.h>
+/* Controller ranges published by the AHCI and NVMe boot drivers. */
+#define STORAGE_SATA_COUNT 7U
+#define STORAGE_DISK_COUNT (STORAGE_SATA_COUNT + 4U)
+void storage_disk_path(unsigned index, char path[32]);
+int storage_valid_path(const char *path, int partition);
+
 struct storage_io {
 	void *context;
 	uint64_t bytes;

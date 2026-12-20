@@ -44,26 +44,10 @@ static int
 usage(void)
 {
 	fputs(
-	    "usage: installboot [-N | -F] -r root-PARTUUID /dev/ada0p1\n"
+	    "usage: installboot [-N | -F] -r root-PARTUUID esp-partition\n"
 	    "  -N previews (default). -F formats the EFI partition and installs UEFI boot files.\n",
 	    stderr);
 	return 2;
-}
-static int
-partition_path(const char *path)
-{
-	if (strncmp(path, "/dev/ada", 8))
-		return 0;
-	const char *p = path + 8;
-	if (*p < '0' || *p > '9')
-		return 0;
-	while (*p >= '0' && *p <= '9')
-		p++;
-	if (*p++ != 'p' || *p < '1' || *p > '9')
-		return 0;
-	while (*p >= '0' && *p <= '9')
-		p++;
-	return *p == 0;
 }
 int
 main(int argc, char **argv)
@@ -86,7 +70,7 @@ main(int argc, char **argv)
 	}
 	uint8_t uuid[16];
 	char id[37];
-	if (!path || !partition_path(path) || !root ||
+	if (!path || !storage_valid_path(path, 1) || !root ||
 	    !uuid_parse(root, strlen(root), uuid))
 		return usage();
 	static const uint8_t zero[16];

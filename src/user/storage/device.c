@@ -1,4 +1,6 @@
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <sys/stat.h>
@@ -91,4 +93,36 @@ storage_close(struct storage_device *device)
 	int result = close(device->fd);
 	device->fd = -1;
 	return result == 0 ? 0 : -errno;
+}
+
+void
+storage_disk_path(unsigned index, char path[32])
+{
+	if (index < STORAGE_SATA_COUNT)
+		snprintf(path, 32, "/dev/ada%u", index);
+	else
+		snprintf(path, 32, "/dev/nvme%un1", index - STORAGE_SATA_COUNT);
+}
+
+int
+storage_valid_path(const char *path, int partition)
+{
+	if (!path)
+		return 0;
+	for (unsigned i = 0; i < STORAGE_DISK_COUNT; i++) {
+		char disk[32];
+		storage_disk_path(i, disk);
+		size_t n = strlen(disk);
+		if (strncmp(path, disk, n))
+			continue;
+		const char *p = path + n;
+		if (!partition)
+			return *p == 0;
+		if (*p++ != 'p' || *p < '1' || *p > '9')
+			return 0;
+		while (*p >= '0' && *p <= '9')
+			p++;
+		return *p == 0;
+	}
+	return 0;
 }

@@ -102,9 +102,9 @@ ui_choose_disk(const struct disk_choice *disks, size_t count)
 {
 	size_t selected = 0;
 	for (;;) {
-		frame("Select a target SATA disk");
+		frame("Select a target disk");
 		if (!count)
-			row(4, "No SATA disks available.");
+			row(4, "No SATA or NVMe disks available.");
 		for (size_t i = 0; i < count; i++) {
 			char label[128];
 			snprintf(label, sizeof(label), "%s  %llu MiB  %s%s",

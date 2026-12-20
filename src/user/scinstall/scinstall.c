@@ -16,7 +16,6 @@
 #include "../storage/install_copy.h"
 #include "ui.h"
 
-#define SATA_DISK_LIMIT 7
 #define TARGET "/mnt"
 static FILE *journal;
 static const char *stage = "preflight";
@@ -63,19 +62,11 @@ disk_path(const char *text, char out[32])
 	const char *p = text;
 	if (!strncmp(p, "/dev/", 5))
 		p += 5;
-	if (strncmp(p, "ada", 3))
-		return -EINVAL;
-	const char *number = p + 3;
-	if (!*number)
-		return -EINVAL;
-	for (const char *q = number; *q; q++)
-		if (*q < '0' || *q > '9')
-			return -EINVAL;
 	if (strlen(p) + 5 >= 32)
 		return -ENAMETOOLONG;
 	strcpy(out, "/dev/");
 	strcat(out, p);
-	return 0;
+	return storage_valid_path(out, 0) ? 0 : -EINVAL;
 }
 static int
 live_root(void)
@@ -102,12 +93,12 @@ directory(const char *path, unsigned mode)
 	return S_ISDIR(st.st_mode) ? 0 : -ENOTDIR;
 }
 static size_t
-read_disks(struct disk_choice disks[SATA_DISK_LIMIT])
+read_disks(struct disk_choice disks[STORAGE_DISK_COUNT])
 {
 	size_t count = 0;
-	for (unsigned i = 0; i < SATA_DISK_LIMIT; i++) {
+	for (unsigned i = 0; i < STORAGE_DISK_COUNT; i++) {
 		struct disk_choice *disk = &disks[count];
-		snprintf(disk->path, sizeof(disk->path), "/dev/ada%u", i);
+		storage_disk_path(i, disk->path);
 		struct storage_device device;
 		if (storage_open(&device, disk->path, 0))
 			continue;
@@ -128,7 +119,7 @@ read_disks(struct disk_choice disks[SATA_DISK_LIMIT])
 static int
 choose_disk(char path[32])
 {
-	struct disk_choice disks[SATA_DISK_LIMIT] = {0};
+	struct disk_choice disks[STORAGE_DISK_COUNT] = {0};
 	size_t count = read_disks(disks);
 	if (ui_active()) {
 		int selected = ui_choose_disk(disks, count);
@@ -139,7 +130,7 @@ choose_disk(char path[32])
 		strcpy(path, disks[selected].path);
 		return 0;
 	}
-	puts("Available SATA disks:");
+	puts("Available SATA and NVMe disks:");
 	for (size_t i = 0; i < count; i++)
 		printf("  %s  %llu MiB  %s  serial=%s%s\n", disks[i].path,
 		    disks[i].mib, disks[i].model, disks[i].serial,
@@ -279,7 +270,7 @@ main(int argc, char **argv)
 	int preview = argc == 3 && !strcmp(argv[1], "-N");
 	bool text = argc == 2 && !strcmp(argv[1], "--text");
 	if (argc != 1 && !preview && !text) {
-		fputs("usage: scinstall [--text | -N /dev/ada0]\n", stderr);
+		fputs("usage: scinstall [--text | -N disk]\n", stderr);
 		return 2;
 	}
 	if (geteuid() != 0) {
@@ -301,7 +292,7 @@ main(int argc, char **argv)
 	}
 	if (!preview && !text)
 		(void)ui_open();
-	note("OpenSillicon Installer - UEFI/GPT, whole SATA disk\n");
+	note("OpenSillicon Installer - UEFI/GPT, whole disk\n");
 	note("All data on the selected disk will be replaced.\n");
 	char answer[128], path[32];
 	int selection = preview ? disk_path(argv[2], path) : choose_disk(path);
