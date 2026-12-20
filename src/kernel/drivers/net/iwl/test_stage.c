@@ -8,6 +8,9 @@
 static volatile uint32_t *stop_control;
 static uint64_t stop_time;
 static uint64_t stop_ack_after;
+static volatile uint32_t *boot_cause;
+static volatile uint32_t *rx_doorbell;
+static struct iwl_queue_memory *boot_rx;
 
 uint64_t
 timer_monotonic_ns(void)
@@ -16,6 +19,20 @@ timer_monotonic_ns(void)
 	if (stop_control && stop_time >= stop_ack_after) {
 		assert(*stop_control & (1U << 29));
 		*stop_control |= 1U << 28;
+	}
+	if (boot_cause && !*boot_cause) {
+		assert(!*rx_doorbell);
+		*boot_cause = 1;
+	} else if (boot_cause && *rx_doorbell) {
+		assert(*rx_doorbell == ((512U << 16) | 248U));
+		uint8_t *packet = boot_rx->data[0];
+		packet[0] = 148;
+		packet[4] = 1;
+		packet[8] = 0xfe;
+		packet[9] = 0xca;
+		packet[12] = 100;
+		boot_rx->used_rx[0].id = 1;
+		boot_rx->rx_head = 1;
 	}
 	return stop_time;
 }
@@ -55,7 +72,9 @@ test_context(const struct iwl_stage *stage)
 	assert(read64(s + 48) == queues.base);
 	assert(!memcmp(s + 124, &stage->map, sizeof(stage->map)));
 	struct iwl_boot boot = {0};
-	uint32_t bar[0x130 / 4] = {0x100};
+	uint32_t bar[0x464 / 4] = {0x100};
+	struct iwl_alive alive;
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_INVALID);
 	assert(!iwl_boot_kick(&boot, bar, 0x128, stage, &queues, &ctx));
 	struct iwl_context stale = ctx;
 	stale.buffer.generation++;
@@ -68,6 +87,18 @@ test_context(const struct iwl_stage *stage)
 	assert(bar[0x128 / 4] == stage->iml_size);
 	assert(!iwl_boot_kick(&boot, bar, sizeof(bar), stage, &queues, &ctx));
 	assert(!iwl_context_release(&ctx) && !iwl_queues_release(&queues));
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_TIMEOUT);
+	assert(!bar[0x460 / 4] && boot.owned == 6);
+	bar[0x008 / 4] = (1U << 29) | 1U;
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_ERROR);
+	assert(!bar[0x460 / 4] && boot.owned == 6);
+	bar[0x008 / 4] = 0;
+	boot_cause = &bar[0x008 / 4];
+	rx_doorbell = &bar[0x460 / 4];
+	boot_rx = queues.cpu;
+	assert(iwl_boot_wait_alive(&boot, bar, sizeof(bar), 7, &alive) == IWL_ALIVE_OK);
+	assert(alive.major == 100 && boot.owned == 6);
+	boot_cause = NULL;
 	for (unsigned int i = 0; i < boot.owned; i++) {
 		struct dma_buffer_info info;
 		assert(!dma_buffer_query(boot.buffers[i], &info));

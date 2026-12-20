@@ -4,6 +4,8 @@
 #include "kernel/dma.h"
 
 #define IWL_RX_COUNT 256U
+/* BZ publishes in groups of eight. Leave space so the first batch cannot wrap. */
+#define IWL_RX_INITIAL ((IWL_RX_COUNT - 1U) & ~7U)
 #define IWL_CMD_COUNT 128U
 #define IWL_RX_BYTES 4096U
 
@@ -39,7 +41,8 @@ bool iwl_queues_init(struct iwl_queues *q);
 bool iwl_queues_release(struct iwl_queues *q);
 
 enum iwl_alive_result {
-	IWL_ALIVE_PENDING, IWL_ALIVE_OK, IWL_ALIVE_ERROR, IWL_ALIVE_INVALID
+	IWL_ALIVE_PENDING, IWL_ALIVE_OK, IWL_ALIVE_ERROR, IWL_ALIVE_INVALID,
+	IWL_ALIVE_TIMEOUT
 };
 
 struct iwl_alive {
@@ -47,7 +50,11 @@ struct iwl_alive {
 	bool rfkill;
 };
 
-/* Inspect a CPU-owned snapshot before the first RX ring wrap. */
+/* Inspect completed descriptors before the first RX ring wrap. */
 enum iwl_alive_result iwl_find_alive(const struct iwl_queues *q,
+    uint8_t version, struct iwl_alive *alive);
+
+/* For a live queue with only the initial batch published and no recycling. */
+enum iwl_alive_result iwl_poll_alive(const struct iwl_queue_memory *q,
     uint8_t version, struct iwl_alive *alive);
 #endif

@@ -39,32 +39,35 @@ iwl_queues_release(struct iwl_queues *q)
 }
 
 static uint32_t
-read32(const uint8_t *p)
+read32(const volatile uint8_t *p)
 {
 	return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
 	    (uint32_t)p[3] << 24;
 }
 
-enum iwl_alive_result
-iwl_find_alive(const struct iwl_queues *q, uint8_t version, struct iwl_alive *alive)
+static enum iwl_alive_result
+find_alive(const volatile struct iwl_queue_memory *m, unsigned int last,
+    uint8_t version, struct iwl_alive *alive)
 {
-	if (!q || !q->cpu || !alive || version < 6 || version > 8)
+	if (!m || !alive || version < 6 || version > 8)
 		return IWL_ALIVE_INVALID;
-	const struct iwl_queue_memory *m = q->cpu;
 	unsigned int head = m->rx_head;
-	if (head >= IWL_RX_COUNT)
+	if (head > last || head >= IWL_RX_COUNT)
 		return IWL_ALIVE_INVALID;
+	/* PCI DMA is coherent on x86. Read completion data only after the head. */
+	__atomic_thread_fence(__ATOMIC_ACQUIRE);
 	uint64_t seen[IWL_RX_COUNT / 64] = {0};
 	for (unsigned int i = 0; i < head; i++) {
-		const struct iwl_rx_done *done = &m->used_rx[i];
-		if (!done->id || done->id > IWL_RX_COUNT || done->flags)
+		const volatile struct iwl_rx_done *done = &m->used_rx[i];
+		unsigned int id = done->id;
+		if (!id || id > last || done->flags)
 			return IWL_ALIVE_INVALID;
-		unsigned int index = done->id - 1;
+		unsigned int index = id - 1;
 		uint64_t bit = 1ULL << (index % 64);
 		if (seen[index / 64] & bit)
 			return IWL_ALIVE_INVALID;
 		seen[index / 64] |= bit;
-		const uint8_t *p = m->data[index];
+		const volatile uint8_t *p = m->data[index];
 		/* RX length excludes the length word, includes the command header. */
 		uint32_t length = read32(p) & 0x3fffU;
 		if (length < 4 || length > IWL_RX_BYTES - 4)
@@ -85,4 +88,17 @@ iwl_find_alive(const struct iwl_queues *q, uint8_t version, struct iwl_alive *al
 		return IWL_ALIVE_OK;
 	}
 	return IWL_ALIVE_PENDING;
+}
+
+enum iwl_alive_result
+iwl_find_alive(const struct iwl_queues *q, uint8_t version, struct iwl_alive *alive)
+{
+	return find_alive(q ? q->cpu : NULL, IWL_RX_COUNT, version, alive);
+}
+
+enum iwl_alive_result
+iwl_poll_alive(const struct iwl_queue_memory *q, uint8_t version,
+    struct iwl_alive *alive)
+{
+	return find_alive(q, IWL_RX_INITIAL, version, alive);
 }
