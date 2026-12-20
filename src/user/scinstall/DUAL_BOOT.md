@@ -8,6 +8,26 @@ Follow the [Btrfs resize instructions](https://btrfs.readthedocs.io/en/latest/bt
 and shrink the filesystem before reducing its partition. Preserve the start
 sector of every existing partition.
 
+## Check the laptop before changing the layout
+
+Record the current layout and boot entries from Linux and save them
+with the backup. These commands only inspect the example device.
+
+```sh
+lsblk -b -o NAME,MODEL,SIZE,START,LOG-SEC,FSTYPE,PARTTYPE,PARTUUID,MOUNTPOINTS
+sudo sfdisk --verify /dev/nvme0n1
+sudo smartctl -a /dev/nvme0n1
+btrfs device stats /
+bootctl status
+```
+
+Boot the Live USB using the one-time firmware menu. Check the keyboard,
+display and detected disk model and capacity. On the original layout
+with no prepared targets, the dual installer must refuse installation.
+If a target is offered unexpectedly, press Esc and investigate. Reboot
+into the original Linux system before making any partition changes.
+Stop if there are storage errors or the backup has not been verified.
+
 ## Prepare two dedicated partitions
 
 This example assumes Linux owns the first two partitions. The installer
@@ -26,8 +46,11 @@ unformatted. Use a root size divisible by 4096 bytes. Check the disk,
 partition numbers, types and mount points from Linux with
 `lsblk -o NAME,SIZE,FSTYPE,PARTTYPE,PARTUUID,MOUNTPOINTS`.
 
-The installer requires exactly one writable candidate of each type on the
-same disk and checks that the first 68 KiB of each candidate are zero.
+The installer rereads GPT before selection and after confirmation.
+Both GPT copies must be valid and agree. Leave GPT attribute bits clear
+on the two new targets. The installer requires exactly one eligible
+writable candidate of each type on the same disk and checks that the
+first 68 KiB of each candidate are zero.
 Old data in newly allocated space can cause a refusal. A zero prefix
 does not guarantee an empty partition. Verify both targets independently.
 The EFI formatter also requires a start LBA that fits in 32 bits.
@@ -118,3 +141,23 @@ Only the Linux boot uses a temporary overlay because systemd-stub can
 update its own ESP seed files. All writes by the installer, firmware
 actions and OpenSillicon are included in the comparison.
 Without that variable the test checks the single-entry fallback.
+
+
+## Failure tests
+
+Run `make preinstall-check` on a host filesystem that supports large
+sparse files and SEEK_DATA/SEEK_HOLE. This uses synthetic 1 TB NVMe
+images with 512-byte sectors. The test checks refusal on the original
+two-partition layout, a damaged primary or backup GPT, special target
+attributes, ambiguous EFI targets and a populated root header. It also
+checks Escape cancellation, GPT changes after preview, and installation
+and reboot with a 512 MiB ESP and 64 GiB root near the end of the disk.
+The test compares allocated extents outside the permitted write range.
+Firmware may repair GPT during boot, so the test injects broken headers
+after firmware handoff.
+
+`make format-errors-check` runs the host formatter tests separately.
+They inject a failure at each I/O operation and check that each formatter
+stops immediately. They do not simulate power loss or guarantee recovery.
+`make nvme-check` tests root mounting and boot log persistence with
+512-byte and 4096-byte logical sectors in QEMU.
