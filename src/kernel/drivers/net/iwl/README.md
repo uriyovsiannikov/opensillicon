@@ -53,3 +53,17 @@ src/build/test_iwl_fw src/build/iwl-fw/iwlwifi-bz-b0-hr-b0-100.ucode
 tests and mounts the built root image in a host test. It reads the
 firmware through the kernel driver API and compares every byte with
 the local source file.
+
+## DMA preparation
+
+After parsing, the probe copies IML and the runtime sections to CPU-owned
+DMA memory, builds the common DRAM map and releases the buffers. The log
+line `firmware DMA prepared and released, radio offline` confirms this
+step. The radio receives no addresses. This requires the kernel's identity
+DMA boot contract and four contiguous allocations below 4 GiB.
+
+The [Intel DRAM layout](https://github.com/torvalds/linux/blob/v6.16/drivers/net/wireless/intel/iwlwifi/iwl-context-info.h)
+places UMAC before LMAC. The [v2 boot path](https://github.com/torvalds/linux/blob/v6.16/drivers/net/wireless/intel/iwlwifi/pcie/ctxt-info-v2.c)
+also needs receive and command rings and peripheral scratch storage before
+the device can use the map. The host DMA test uses the kernel allocator
+with simulated physical pages and checks each allocation failure.

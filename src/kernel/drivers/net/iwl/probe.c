@@ -1,6 +1,6 @@
 #include "kernel/driver_api.h"
 #include "kernel/iwl_profile.h"
-#include "firmware.h"
+#include "stage.h"
 
 /* Intel iwlwifi/iwl-csr.h. These CSRs are accessible without waking the MAC. */
 #define CSR_GP_CNTRL 0x024U
@@ -106,6 +106,20 @@ inspect_firmware(const uint8_t *image, size_t size, void *context)
 	klog(" paging=");
 	klog_u64(fw.count[IWL_PAGING]);
 	klog("\n");
+
+	/* This diagnostic never publishes addresses to the controller. */
+	static struct iwl_stage stage;
+	if (!dma_identity_addressing_available()) {
+		klog("iwlprobe: DMA unavailable under this boot contract\n");
+		return true;
+	}
+	bool ready = iwl_stage_prepare(&stage, &fw);
+	if (!iwl_stage_release(&stage)) {
+		klog("iwlprobe: failed to release firmware DMA buffers\n");
+		return false;
+	}
+	klog(ready ? "iwlprobe: firmware DMA prepared and released, radio offline\n" :
+	    "iwlprobe: could not prepare firmware DMA buffers\n");
 	return true;
 }
 

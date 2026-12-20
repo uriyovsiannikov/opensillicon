@@ -41,12 +41,12 @@ $(BUILD_DIR)/modules/iwl_%.o: src/kernel/drivers/net/iwl/%.c src/kernel/module/M
 	mkdir -p $(dir $@)
 	$(CC) $(MODULE_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/modules/iwlprobe.ko: $(BUILD_DIR)/modules/iwl_probe.o $(BUILD_DIR)/modules/iwl_firmware.o
+$(BUILD_DIR)/modules/iwlprobe.ko: $(BUILD_DIR)/modules/iwl_probe.o $(BUILD_DIR)/modules/iwl_firmware.o $(BUILD_DIR)/modules/iwl_stage.o
 	$(LD) -r $^ -o $@
 	$(OBJCOPY) --remove-section=.note.gnu.property $@
 
 -include $(E1000_MODULE_OBJECTS:.o=.d)
--include $(addprefix $(BUILD_DIR)/modules/,i219_entry.d i219probe.d iwl_probe.d iwl_firmware.d)
+-include $(addprefix $(BUILD_DIR)/modules/,i219_entry.d i219probe.d iwl_probe.d iwl_firmware.d iwl_stage.d)
 
 IWL_DIR := src/kernel/drivers/net/iwl
 IWL_TEST_CC := $(CC) -std=c11 -Wall -Wextra -Werror -Isrc/include -Isrc/limine

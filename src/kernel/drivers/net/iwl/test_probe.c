@@ -1,7 +1,23 @@
-#include "firmware.h"
+#include "stage.h"
 #include <assert.h>
 #include <string.h>
 #include "kernel/driver_api.h"
+
+/* Invalid firmware must never reach DMA. */
+bool dma_identity_addressing_available(void) { return true; }
+bool iwl_stage_prepare(struct iwl_stage *stage, const struct iwl_firmware *fw)
+{
+	(void)stage;
+	(void)fw;
+	assert(false);
+	return false;
+}
+bool iwl_stage_release(struct iwl_stage *stage)
+{
+	(void)stage;
+	assert(false);
+	return false;
+}
 
 int module_init(void);
 
