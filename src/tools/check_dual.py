@@ -2,6 +2,8 @@
 import hashlib
 import json
 import mmap
+import os
+import struct
 from pathlib import Path
 import shutil
 import subprocess
@@ -17,7 +19,32 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, **kwargs).stdout
 
 
-def fixture(work):
+def build_test_uki(work, kernel):
+    """Use a private initramfs, never the host's root or kernel arguments."""
+    stub = Path(os.environ.get("ARCH_TEST_STUB", "/usr/lib/systemd/boot/efi/linuxx64.efi.stub"))
+    raw = stub.read_bytes()
+    pe = struct.unpack_from("<I", raw, 60)[0]
+    base = struct.unpack_from("<Q", raw, pe + 48)[0]
+    rva = struct.unpack_from("<I", raw, pe + 80)[0]
+    (work / "cmdline").write_bytes(b"console=ttyS0 loglevel=7 rdinit=/init panic=-1\0")
+    (work / "osrel").write_text("ID=arch\nNAME=Arch\n")
+    root = work / "initramfs"
+    root.mkdir()
+    run("cc", "-nostdlib", "-static", "-x", "assembler", "-", "-o", root / "init",
+        input=b".global _start\n_start: mov $34, %eax; syscall; jmp _start\n")
+    run(sys.executable, "src/tools/packers/mkinitramfs.py", root, work / "initrd")
+    options = []
+    for name, file in (("osrel", work / "osrel"), ("cmdline", work / "cmdline"),
+                       ("linux", Path(kernel)), ("initrd", work / "initrd")):
+        rva = (rva + 4095) & ~4095
+        options.extend(["--add-section", f".{name}={file}",
+                        "--change-section-vma", f".{name}={base+rva:#x}",
+                        "--set-section-flags", f".{name}=contents,alloc,load,readonly,data"])
+        rva += file.stat().st_size
+    run("objcopy", *options, stub, work / "arch-linux.efi")
+
+
+def fixture(work, kernel):
     disk = work / "dual.img"
     with disk.open("xb") as f:
         f.truncate(1024 * MIB)
@@ -37,6 +64,10 @@ size=512MiB, type={ROOT_TYPE}
     marker = work / "linux.txt"
     marker.write_text("original EFI partition\n")
     run("mcopy", "-i", esp, marker, "::linux.txt")
+    if kernel:
+        build_test_uki(work, kernel)
+        run("mmd", "-i", esp, "::/EFI", "::/EFI/Linux")
+        run("mcopy", "-i", esp, work / "arch-linux.efi", "::/EFI/Linux/arch-linux.efi")
     run("mkfs.btrfs", "-q", linux)
     with disk.open("r+b") as f:
         for path, part in zip((esp, linux), parts):
@@ -71,7 +102,7 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
                "-drive", f"file={disk},if=none,id=d,format=raw",
                "-device", "nvme,drive=d,serial=DUALTEST", "-nic", "none",
                "-display", "none", "-serial", f"file:{log}", "-monitor", "stdio"]
-    if mode != "installed":
+    if mode in ("install", "reject"):
         command.extend(["-cdrom", iso, "-boot", "order=d"])
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as vm:
         def wait_for(marker, timeout=60):
@@ -97,6 +128,9 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
             time.sleep(2)
             key("down")
             key("ret")
+            if mode == "arch":
+                wait_for(b"Run /init as init process", 90)
+                return
             wait_for(b"Dual boot: select prepared disk")
             key("ret")
             if mode == "reject":
@@ -115,7 +149,8 @@ def boot(disk, work, qemu, ovmf, iso, variables, mode):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
-        disk, parts = fixture(work)
+        kernel = os.environ.get("ARCH_TEST_KERNEL")
+        disk, parts = fixture(work, kernel)
         before = protected_hash(disk, parts)
         boot(disk, work, *sys.argv[1:], mode="install")
         if protected_hash(disk, parts) != before:
@@ -124,6 +159,14 @@ if __name__ == "__main__":
                      "::/EFI/BOOT/limine.conf")
         if b"root=partuuid=" + parts[3]["uuid"].lower().encode() not in config.lower():
             raise RuntimeError("wrong installed root PARTUUID")
+        if kernel:
+            entry = f"/Arch Linux\n protocol: efi\n path: guid({parts[0]['uuid'].lower()}):/EFI/Linux/arch-linux.efi"
+            if entry.encode() not in config:
+                raise RuntimeError(f"missing Arch chainloader: {config!r}")
+            boot(disk, work, *sys.argv[1:], mode="arch")
+            print("Arch Linux reached the private initramfs via Limine")
+        elif b"/Arch Linux" in config:
+            raise RuntimeError("spurious Linux boot entry")
         boot(disk, work, *sys.argv[1:], mode="installed")
         with disk.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
             if data.find(b"disk root selected: nvme0n1p4") < 0:
