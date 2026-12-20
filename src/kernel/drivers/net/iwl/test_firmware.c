@@ -18,6 +18,7 @@ main(int argc, char **argv)
 	fclose(file);
 	struct iwl_firmware fw;
 	assert(iwl_parse_firmware(image, size, &fw));
+	assert(fw.alive_version != 0);
 	assert(fw.iml_size > 0 && fw.iml + fw.iml_size <= image + size);
 	size_t iml = fw.iml - image - 8;
 	assert(image[iml] == 52);

@@ -24,6 +24,32 @@ main(void)
 	}
 	for (size_t i = 0; i < sizeof(q.cpu->commands); i++)
 		assert(!((uint8_t *)q.cpu->commands)[i]);
+	struct iwl_alive alive;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_PENDING);
+	q.cpu->rx_head = 2;
+	q.cpu->used_rx[0].id = 1;
+	q.cpu->data[0][0] = 4;
+	q.cpu->used_rx[1].id = 256;
+	uint8_t *p = q.cpu->data[255];
+	p[0] = 148;
+	p[4] = 1;
+	p[8] = 0xfe;
+	p[9] = 0xca;
+	p[10] = 1;
+	p[12] = 100;
+	p[16] = 0x31;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_OK);
+	assert(alive.rfkill && alive.major == 100 && alive.minor == 0x31);
+	assert(iwl_find_alive(&q, 8, &alive) == IWL_ALIVE_INVALID);
+	p[8] = 0xad;
+	p[9] = 0xde;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_ERROR);
+	p[0] = 147;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_INVALID);
+	q.cpu->used_rx[1].id = 1;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_INVALID);
+	q.cpu->used_rx[1].id = 257;
+	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_INVALID);
 	assert(iwl_queues_release(&q) && !live && !q.cpu);
 	assert(iwl_queues_release(&q));
 }

@@ -5,6 +5,7 @@
 #define IWL_HEADER_SIZE 88U
 #define TLV_SEC_RT 19U
 #define TLV_FW_VERSION 36U
+#define TLV_CMD_VERSIONS 48U
 #define TLV_IML 52U
 #define CPU_SEPARATOR 0xffffccccU
 #define PAGING_SEPARATOR 0xaaaabbbbU
@@ -27,6 +28,7 @@ iwl_parse_firmware(const uint8_t *image, size_t size, struct iwl_firmware *fw)
 	enum iwl_region region = IWL_LMAC;
 	bool version = false;
 	fw->iml = NULL;
+	fw->alive_version = 0;
 	fw->iml_size = 0;
 	size_t pos = IWL_HEADER_SIZE;
 	while (pos < size) {
@@ -47,6 +49,18 @@ iwl_parse_firmware(const uint8_t *image, size_t size, struct iwl_firmware *fw)
 			fw->minor = le32(p + 4);
 			fw->patch = le32(p + 8);
 			version = true;
+		}
+		if (type == TLV_CMD_VERSIONS) {
+			if (len % 4)
+				return false;
+			/* Each entry is opcode, group, command version, notification version. */
+			for (size_t j = 0; j < len; j += 4) {
+				if (p[j] == 1 && p[j + 1] == 0) {
+					if (fw->alive_version || !p[j + 3])
+						return false;
+					fw->alive_version = p[j + 3];
+				}
+			}
 		}
 		if (type == TLV_IML) {
 			if (fw->iml || !len || len > 65536U)
