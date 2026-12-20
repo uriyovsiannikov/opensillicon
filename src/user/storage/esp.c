@@ -2,13 +2,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "common/uuid.h"
 #include "storage.h"
 #define RESERVED 32U
 #define EOC 0x0fffffffU
 
 #define ARCH_ENTRY "/Arch Linux\n protocol: efi\n path: guid("
-#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n" \
+#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n" POWER_ENTRIES
+#define POWER_ENTRIES \
     "/Reboot\n protocol: efi\n path: boot():/boot/reboot.efi\n" \
     "/Shutdown\n protocol: efi\n path: boot():/boot/shutdown.efi\n"
 
@@ -37,22 +39,69 @@ esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16],
 	return length;
 }
 
-/* Accept only the original single entry or the exact generated dual menu. */
+/* Only ASCII path components that cannot introduce Limine directives. */
+int
+esp_valid_path(const char *path)
+{
+	size_t n = strlen(path);
+	if (n > ESP_PATH_MAX || n < 10 || strncasecmp(path, "/EFI/", 5) ||
+	    strcasecmp(path + n - 4, ".efi"))
+		return 0;
+	for (size_t i = 1; i < n; i++) {
+		char c = path[i];
+		if (path[i - 1] == '/' && (c == '/' || c == '.' || c == ' '))
+			return 0;
+		if (c == '/' && (path[i - 1] == '.' || path[i - 1] == ' '))
+			return 0;
+		if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') &&
+		    !(c >= '0' && c <= '9') && !strchr("/_-.+ ", c))
+			return 0;
+	}
+	return 1;
+}
+
+/* Validate the root stanza and bounded EFI stanzas, including old menus. */
 int
 esp_config_matches(const uint8_t *data, size_t size, const uint8_t root_uuid[16])
 {
 	char expected[512];
 	int n = esp_limine_config(expected, sizeof(expected), root_uuid, NULL);
-	if (n < 0 || size < (size_t)n || memcmp(data, expected, n))
+	if (n < 0 || size > ESP_CONFIG_MAX || size < (size_t)n || memcmp(data, expected, n))
 		return 0;
 	if (size == (size_t)n)
 		return 1;
-	uint8_t arch[16];
-	if (size != (size_t)n + sizeof(ARCH_ENTRY ARCH_IMAGE) - 1 + 36 ||
-	    !uuid_parse((const char *)data + n + sizeof(ARCH_ENTRY) - 1, 36, arch))
-		return 0;
-	n = esp_limine_config(expected, sizeof(expected), root_uuid, arch);
-	return n > 0 && size == (size_t)n && !memcmp(data, expected, size);
+	const uint8_t *p = data + n, *end = data + size;
+	static const char prefix[] = "\n protocol: efi\n path: guid(";
+	for (unsigned i = 0; i < ESP_ENTRY_MAX; i++) {
+		if (p == end || *p++ != '/')
+			return 0;
+		const uint8_t *title = p;
+		while (p < end && *p != '\n') {
+			if (*p < 32 || *p > 126 || *p == '/' || *p == '$')
+				return 0;
+			p++;
+		}
+		if (p == title || (size_t)(end - p) < sizeof(prefix) - 1 + 38 ||
+		    memcmp(p, prefix, sizeof(prefix) - 1))
+			return 0;
+		p += sizeof(prefix) - 1;
+		uint8_t guid[16];
+		if (!uuid_parse((const char *)p, 36, guid) || p[36] != ')' || p[37] != ':')
+			return 0;
+		p += 38;
+		const uint8_t *nl = memchr(p, '\n', end - p);
+		char path[ESP_PATH_MAX + 1];
+		if (!nl || (size_t)(nl - p) > ESP_PATH_MAX || memchr(p, 0, nl - p))
+			return 0;
+		memcpy(path, p, nl - p);
+		path[nl - p] = 0;
+		if (!esp_valid_path(path))
+			return 0;
+		p = nl + 1;
+		if (end - p == sizeof(POWER_ENTRIES) - 1)
+			return !memcmp(p, POWER_ENTRIES, sizeof(POWER_ENTRIES) - 1);
+	}
+	return 0;
 }
 
 int

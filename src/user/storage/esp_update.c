@@ -199,7 +199,7 @@ static void set_dir_entry(uint8_t *directory, const struct file_change *change)
 }
 
 /* Only match an ESP formatted by this installer for this exact root.
- * The generated Limine config fits in a single sector, including after updates. */
+ * Read exactly the chain described by the directory entry. */
 int
 esp_matches_root(const struct storage_io *io, const uint8_t root_uuid[16])
 {
@@ -212,9 +212,17 @@ esp_matches_root(const struct storage_io *io, const uint8_t root_uuid[16])
 	if (!read_at(io, cluster_offset(&fs, 4), sector, io->sector) &&
 	    !find_short(&fs, sector, "LIMINE~1CNF", &file)) {
 		uint32_t size = le32(sector + file.dir_offset + 28);
-		if (size <= io->sector &&
-		    !read_at(io, cluster_offset(&fs, file.first_cluster), sector, io->sector))
-			match = esp_config_matches(sector, size, root_uuid);
+		uint32_t cluster = file.first_cluster;
+		uint8_t menu[ESP_CONFIG_MAX];
+		for (size_t offset = 0; size <= sizeof(menu) && offset < size;
+		    offset += io->sector) {
+			if (cluster < 6 || cluster >= fs.layout.clusters + 2 ||
+			    read_at(io, cluster_offset(&fs, cluster), menu + offset, io->sector))
+				break;
+			cluster = fat_value(&fs, cluster);
+			if (offset + io->sector >= size && cluster >= 0x0ffffff8)
+				match = esp_config_matches(menu, size, root_uuid);
+		}
 	}
 	free(fs.fat);
 	return match;

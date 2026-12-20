@@ -52,7 +52,11 @@ struct fat32_layout {
 	uint32_t sectors, fat_sectors, data_start, clusters;
 };
 int fat32_plan(const struct storage_io *, struct fat32_layout *);
-/* Returns the config length, or a negative errno. Must fit in one sector. */
+#define ESP_CONFIG_MAX 4096U
+#define ESP_PATH_MAX 191U
+#define ESP_ENTRY_MAX 8U
+int esp_valid_path(const char *path);
+/* Returns the config length or a negative errno. */
 int esp_limine_config(char *, size_t, const uint8_t root_uuid[16],
     const uint8_t *arch_esp_uuid);
 int esp_config_matches(const uint8_t *, size_t, const uint8_t root_uuid[16]);
