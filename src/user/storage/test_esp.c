@@ -34,8 +34,8 @@ main(void)
 	char config[512];
 	int n = esp_limine_config(config, sizeof(config), root, NULL);
 	assert(n > 0);
-	struct esp_file files[4];
-	for (unsigned i = 0; i < 4; i++)
+	struct esp_file files[ESP_FILE_COUNT];
+	for (unsigned i = 0; i < ESP_FILE_COUNT; i++)
 		files[i] = (struct esp_file){config, (size_t)n, read_mem};
 	assert(!esp_matches_root(&io, root));
 	assert(!esp_format(&io, 2048, 1, files));
@@ -48,7 +48,8 @@ main(void)
 	n = esp_limine_config(config, sizeof(config), root, other);
 	assert(n > 0 && strstr(config, "/Arch Linux\n protocol: efi\n path: guid("));
 	assert(strstr(config, "):/EFI/Linux/arch-linux.efi\n"));
-	for (unsigned i = 0; i < 4; i++)
+	assert(strstr(config, "/Reboot\n") && strstr(config, "/Shutdown\n"));
+	for (unsigned i = 0; i < ESP_FILE_COUNT; i++)
 		files[i].bytes = n;
 	assert(!esp_format(&io, 2048, 1, files));
 	assert(esp_matches_root(&io, root) && !esp_matches_root(&io, other));

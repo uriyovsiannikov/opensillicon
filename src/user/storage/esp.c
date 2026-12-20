@@ -8,7 +8,9 @@
 #define EOC 0x0fffffffU
 
 #define ARCH_ENTRY "/Arch Linux\n protocol: efi\n path: guid("
-#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n"
+#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n" \
+    "/Reboot\n protocol: efi\n path: boot():/boot/reboot.efi\n" \
+    "/Shutdown\n protocol: efi\n path: boot():/boot/shutdown.efi\n"
 
 int
 esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16],
@@ -140,7 +142,7 @@ cluster_offset(
 }
 static int
 put_dir(const struct storage_io *io, const struct fat32_layout *l,
-	uint32_t cluster, const uint32_t first[4], const struct esp_file files[4])
+	uint32_t cluster, const uint32_t first[ESP_FILE_COUNT], const struct esp_file files[ESP_FILE_COUNT])
 {
 	uint8_t block[4096];
 	memset(block, 0, sizeof(block));
@@ -165,6 +167,10 @@ put_dir(const struct storage_io *io, const struct fat32_layout *l,
 			    (uint32_t)files[2].bytes);
 			dirent(block + 96, "INIT    CPI", 32, first[3],
 			    (uint32_t)files[3].bytes);
+			dirent(block + 128, "REBOOT  EFI", 32, first[4],
+			    (uint32_t)files[4].bytes);
+			dirent(block + 160, "SHUTDOWNEFI", 32, first[5],
+			    (uint32_t)files[5].bytes);
 		}
 	}
 	int error =
@@ -176,7 +182,7 @@ put_dir(const struct storage_io *io, const struct fat32_layout *l,
 }
 int
 esp_format(const struct storage_io *io, uint32_t hidden, uint32_t serial,
-    const struct esp_file files[4])
+    const struct esp_file files[ESP_FILE_COUNT])
 {
 	struct fat32_layout l;
 	int error = fat32_plan(io, &l);
@@ -184,8 +190,8 @@ esp_format(const struct storage_io *io, uint32_t hidden, uint32_t serial,
 		return error;
 	if (!files || !io->write || !io->read || !io->flush)
 		return -EINVAL;
-	uint32_t first[4], count[4], next = 6;
-	for (unsigned i = 0; i < 4; i++) {
+	uint32_t first[ESP_FILE_COUNT], count[ESP_FILE_COUNT], next = 6;
+	for (unsigned i = 0; i < ESP_FILE_COUNT; i++) {
 		if (!files[i].read || !files[i].bytes || files[i].bytes > UINT32_MAX)
 			return -EINVAL;
 		count[i] = (uint32_t)((files[i].bytes + io->sector - 1) / io->sector);
@@ -202,7 +208,7 @@ esp_format(const struct storage_io *io, uint32_t hidden, uint32_t serial,
 	storage_le32(fat + 4, 0x0fffffff);
 	for (uint32_t i = 2; i < 6; i++)
 		storage_le32(fat + i * 4, EOC);
-	for (unsigned i = 0; i < 4; i++)
+	for (unsigned i = 0; i < ESP_FILE_COUNT; i++)
 		for (uint32_t c = 0; c < count[i]; c++)
 			storage_le32(fat + (size_t)(first[i] + c) * 4,
 			    c + 1 == count[i] ? EOC : first[i] + c + 1);
@@ -232,7 +238,7 @@ esp_format(const struct storage_io *io, uint32_t hidden, uint32_t serial,
 	for (uint32_t cluster = 2; cluster < 6; cluster++)
 		if ((error = put_dir(io, &l, cluster, first, files)))
 			goto out;
-	for (unsigned i = 0; i < 4; i++) {
+	for (unsigned i = 0; i < ESP_FILE_COUNT; i++) {
 		uint64_t offset = 0,
 			 allocated = (uint64_t)count[i] * io->sector;
 		while (offset < allocated) {

@@ -153,11 +153,21 @@ $(BUILD_DIR)/coreutils/installboot.o: src/user/coreutils/installboot.c src/user/
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/coreutils/installboot.elf: $(BUILD_DIR)/coreutils/installboot.o \
+$(BUILD_DIR)/storage/reboot.efi: ACTION := 0
+$(BUILD_DIR)/storage/shutdown.efi: ACTION := 2
+$(BUILD_DIR)/storage/%.efi: src/user/storage/power.S src/user/Makefile
+	mkdir -p $(@D)
+	$(CC) -c -DACTION=$(ACTION) $< -o $@.o
+	$(LD) -mi386pep --subsystem 10 -e efi_main --no-insert-timestamp -s -o $@ $@.o
+
+$(BUILD_DIR)/storage/actions.o: $(BUILD_DIR)/storage/reboot.efi $(BUILD_DIR)/storage/shutdown.efi
+	cd $(@D) && $(LD) -r -b binary reboot.efi shutdown.efi -o actions.o
+
+$(BUILD_DIR)/coreutils/installboot.elf: $(BUILD_DIR)/coreutils/installboot.o $(BUILD_DIR)/storage/actions.o \
 		$(BUILD_DIR)/storage/esp.o $(BUILD_DIR)/storage/encoding.o $(BUILD_DIR)/storage/device.o \
 		$(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
 	$(LD) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/coreutils/installboot.o $(BUILD_DIR)/storage/esp.o \
+		$(BUILD_DIR)/coreutils/installboot.o $(BUILD_DIR)/storage/actions.o $(BUILD_DIR)/storage/esp.o \
 		$(BUILD_DIR)/storage/encoding.o $(BUILD_DIR)/storage/device.o $(LIBC_ARCHIVE) -o $@
 
 SYSUPGRADE_FLAGS := -Isrc/user/thirdparty/mbedtls/include \

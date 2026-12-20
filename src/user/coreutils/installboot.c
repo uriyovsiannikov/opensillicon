@@ -9,6 +9,9 @@
 #include <unistd.h>
 #include "common/uuid.h"
 #include "../storage/storage.h"
+extern const char _binary_reboot_efi_start[], _binary_reboot_efi_end[];
+extern const char _binary_shutdown_efi_start[], _binary_shutdown_efi_end[];
+
 struct memory_file {
 	const char *data;
 	size_t bytes;
@@ -94,7 +97,15 @@ main(int argc, char **argv)
 	    "/boot/BOOTX64.EFI", "/boot/kernel.elf", "/boot/init.cpi"};
 	static const unsigned slot[] = {0, 2, 3};
 	int fds[3] = {-1, -1, -1}, error = 0;
-	struct esp_file files[4] = {{0}};
+	struct esp_file files[ESP_FILE_COUNT] = {{0}};
+	struct memory_file actions[] = {
+	    {_binary_reboot_efi_start, (uintptr_t)_binary_reboot_efi_end -
+	        (uintptr_t)_binary_reboot_efi_start},
+	    {_binary_shutdown_efi_start, (uintptr_t)_binary_shutdown_efi_end -
+	        (uintptr_t)_binary_shutdown_efi_start}
+	};
+	for (unsigned i = 0; i < 2; i++)
+		files[4 + i] = (struct esp_file){&actions[i], actions[i].bytes, memory_read};
 	files[1] = (struct esp_file){
 	    .context = &memory, .bytes = (uint64_t)length, .read = memory_read};
 	for (unsigned i = 0; i < 3; i++) {
@@ -152,7 +163,7 @@ main(int argc, char **argv)
 		error = fat32_plan(&device.io, &plan);
 	if (!error) {
 		uint64_t needed = 4;
-		for (unsigned i = 0; i < 4; i++)
+		for (unsigned i = 0; i < ESP_FILE_COUNT; i++)
 			needed += (files[i].bytes + device.io.sector - 1) /
 			    device.io.sector;
 		if (needed > plan.clusters)

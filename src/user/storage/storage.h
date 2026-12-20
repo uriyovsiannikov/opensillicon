@@ -46,7 +46,8 @@ struct esp_file {
 	uint64_t bytes;
 	int (*read)(void *, uint64_t, void *, size_t);
 };
-/* Input order: BOOTX64.EFI, limine.conf, kernel.elf, init.cpi. */
+/* BOOTX64.EFI, limine.conf, kernel.elf, init.cpi, reboot.efi, shutdown.efi */
+#define ESP_FILE_COUNT 6U
 struct fat32_layout {
 	uint32_t sectors, fat_sectors, data_start, clusters;
 };
@@ -56,7 +57,7 @@ int esp_limine_config(char *, size_t, const uint8_t root_uuid[16],
     const uint8_t *arch_esp_uuid);
 int esp_config_matches(const uint8_t *, size_t, const uint8_t root_uuid[16]);
 int esp_format(const struct storage_io *, uint32_t hidden_sectors,
-    uint32_t serial, const struct esp_file files[4]);
+    uint32_t serial, const struct esp_file files[ESP_FILE_COUNT]);
 int esp_matches_root(const struct storage_io *, const uint8_t root_uuid[16]);
 /* Replaces the installed kernel and initramfs while preserving the menu. */
 int esp_update_boot(const struct storage_io *, const struct esp_file *kernel,
