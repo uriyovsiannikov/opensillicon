@@ -60,7 +60,7 @@ iwl-check: $(if $(IWL_FW_DIR),root)
 	$(IWL_TEST_CC) $(IWL_DIR)/firmware.c $(IWL_DIR)/test_firmware.c -o $(BUILD_DIR)/test_iwl_fw
 	$(BUILD_DIR)/test_iwl_fw $(firstword $(IWL_FW_FILES))
 	$(IWL_TEST_CC) -DKERNEL_SPINLOCK_HOST_TEST $(IWL_DIR)/test_stage.c $(IWL_DIR)/stage.c \
-		$(IWL_DIR)/firmware.c src/kernel/mm/dma.c -o $(BUILD_DIR)/test_iwl_stage
+		$(IWL_DIR)/firmware.c $(IWL_DIR)/queues.c $(IWL_DIR)/context.c src/kernel/mm/dma.c -o $(BUILD_DIR)/test_iwl_stage
 	$(BUILD_DIR)/test_iwl_stage $(firstword $(IWL_FW_FILES))
 	$(IWL_TEST_CC) -DKERNEL_SPINLOCK_HOST_TEST $(IWL_DIR)/test_queues.c $(IWL_DIR)/queues.c \
 		src/kernel/mm/dma.c -o $(BUILD_DIR)/test_iwl_queues

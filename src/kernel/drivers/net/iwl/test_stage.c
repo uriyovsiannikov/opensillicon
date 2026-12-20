@@ -2,8 +2,46 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "stage.h"
+#include "context.h"
 #include "test_memory.h"
+
+static uint64_t
+read64(const uint8_t *p)
+{
+	uint64_t value;
+	memcpy(&value, p, sizeof(value));
+	return value;
+}
+
+static void
+test_context(const struct iwl_stage *stage)
+{
+	struct iwl_queues queues = {0};
+	struct iwl_context ctx = {0};
+	assert(!iwl_context_init(&ctx, 0x461, stage, &queues));
+	fail_at = 5;
+	assert(iwl_queues_init(&queues));
+	assert(!iwl_context_init(&ctx, 0x461, stage, &queues));
+	fail_at = 6;
+	assert(iwl_context_init(&ctx, 0x461, stage, &queues));
+	const uint8_t *c = memory + ctx.address;
+	assert(read64(c + 8) == ctx.address + 8192);
+	assert(read64(c + 16) == queues.base + 8192);
+	assert(read64(c + 24) == ctx.address + 10240);
+	assert(read64(c + 32) == ctx.address + 11264);
+	assert(read64(c + 52) == queues.base + 12288);
+	assert(read64(c + 60) == queues.base + 4096);
+	assert(c[68] == 4 && c[70] == 8);
+	assert(read64(c + 88) == ctx.address + 4096);
+	assert(read64(c + 96) == 1660);
+	const uint8_t *s = c + 4096;
+	assert(s[0] == 0x61 && s[1] == 4 && s[4] == 0xaf && s[5] == 1);
+	assert(read64(s + 8) == 0xf0000);
+	assert(read64(s + 48) == queues.base);
+	assert(!memcmp(s + 124, &stage->map, sizeof(stage->map)));
+	assert(iwl_context_release(&ctx) && iwl_queues_release(&queues));
+	assert(live == 4);
+}
 
 int
 main(int argc, char **argv)
@@ -50,6 +88,7 @@ main(int argc, char **argv)
 	}
 	printf("IML %u bytes, DMA %zu bytes in %u allocations\n",
 	    stage.iml_size, next - 4096, live);
+	test_context(&stage);
 	assert(iwl_stage_release(&stage) && !live && !stage.iml_address);
 	free(image);
 }
