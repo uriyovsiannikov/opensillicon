@@ -46,6 +46,25 @@ The EFI formatter also requires a start LBA that fits in 32 bits.
 From a root console on the Live RAM system, `scinstall --dual -N /dev/nvme0n1`
 previews the plan. `scinstall --dual --text` runs the interactive text mode.
 
+## Limine menu
+
+Dual boot mode looks for `/EFI/Linux/arch-linux.efi` on existing FAT32
+EFI partitions of the selected disk. If exactly one partition contains a
+matching x86-64 EFI application, the preview shows
+`Limine: OpenSillicon + Arch Linux`. The new menu offers OpenSillicon,
+Arch Linux, Reboot and Shutdown. OpenSillicon is the default after ten
+seconds. If detection fails or finds multiple matches, the preview
+reports the count and the installed menu contains only OpenSillicon.
+
+The Arch entry uses the original ESP's GPT PARTUUID and the
+[Limine EFI protocol](https://github.com/Limine-Bootloader/Limine/blob/v12.9.6/CONFIG.md).
+It loads the unified kernel image directly. Arch must supply its own
+initramfs and any required kernel arguments in the image. Options that
+exist only in the original Linux boot menu will not be inherited. Keep
+the original Linux boot entry available and test both choices before
+changing the firmware default. Updating Arch at the same path keeps the
+entry valid. OpenSillicon kernel updates preserve the generated menu.
+
 ## Boot selection
 
 The installer leaves UEFI NVRAM and the Linux boot order alone. Use the
@@ -76,3 +95,13 @@ Python 3, sfdisk, dosfstools, btrfs-progs and mtools. Set `OVMF_CODE` and
 NVMe image with a FAT32 EFI partition and Btrfs, installs to partitions
 3 and 4, boots without the ISO and checks that a second installation is
 refused. It compares all bytes outside the selected partitions by SHA-256.
+
+To exercise the Arch entry, set `ARCH_TEST_KERNEL` to a local x86-64 Linux
+kernel image before running `make dual-check`. This variant uses GNU
+objcopy and the systemd EFI stub (override its path with `ARCH_TEST_STUB`)
+to build a temporary UKI with a private initramfs. It verifies Linux reaches
+the init process, then tests both firmware actions and OpenSillicon.
+Only the Linux boot uses a temporary overlay because systemd-stub can
+update its own ESP seed files. All writes by the installer, firmware
+actions and OpenSillicon are included in the comparison.
+Without that variable the test checks the single-entry fallback.
