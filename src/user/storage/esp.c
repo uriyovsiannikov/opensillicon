@@ -8,15 +8,13 @@
 #define RESERVED 32U
 #define EOC 0x0fffffffU
 
-#define ARCH_ENTRY "/Arch Linux\n protocol: efi\n path: guid("
-#define ARCH_IMAGE "):/EFI/Linux/arch-linux.efi\n" POWER_ENTRIES
 #define POWER_ENTRIES \
     "/Reboot\n protocol: efi\n path: boot():/boot/reboot.efi\n" \
     "/Shutdown\n protocol: efi\n path: boot():/boot/shutdown.efi\n"
 
 int
 esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16],
-    const uint8_t *arch_esp_uuid)
+    const struct esp_menu *menu)
 {
 	char root[37];
 	uuid_format(root_uuid, root);
@@ -25,17 +23,34 @@ esp_limine_config(char *config, size_t capacity, const uint8_t root_uuid[16],
 	    " path: boot():/boot/kernel.elf\n"
 	    " module_path: boot():/boot/init.cpi\n module_string: initramfs\n"
 	    " resolution: 1920x1080x32\n cmdline: root=PARTUUID=%s\n", root);
-	if (length < 0 || (size_t)length >= capacity || length > 512)
+	if (length < 0 || (size_t)length >= capacity)
 		return -EOVERFLOW;
-	if (arch_esp_uuid) {
-		char id[37];
-		uuid_format(arch_esp_uuid, id);
+	if (!menu || !menu->count)
+		return length;
+	if (menu->count > ESP_ENTRY_MAX)
+		return -EINVAL;
+	for (unsigned i = 0; i < menu->count; i++) {
+		const struct esp_entry *entry = &menu->entries[i];
+		if (!esp_valid_path(entry->path))
+			return -EINVAL;
+		char id[37], label[ESP_PATH_MAX + 1];
+		uuid_format(entry->uuid, id);
+		strcpy(label, entry->path + 5);
+		label[strlen(label) - 4] = 0;
+		for (char *p = label; *p; p++)
+			if (*p == '/')
+				*p = ' ';
 		int extra = snprintf(config + length, capacity - length,
-		    ARCH_ENTRY "%s" ARCH_IMAGE, id);
-		if (extra < 0 || (size_t)extra >= capacity - length || length + extra > 512)
+		    "/%s [%.8s]\n protocol: efi\n path: guid(%s):%s\n",
+		    label, id, id, entry->path);
+		if (extra < 0 || (size_t)extra >= capacity - length)
 			return -EOVERFLOW;
 		length += extra;
 	}
+	if (capacity - length < sizeof(POWER_ENTRIES))
+		return -EOVERFLOW;
+	memcpy(config + length, POWER_ENTRIES, sizeof(POWER_ENTRIES));
+	length += sizeof(POWER_ENTRIES) - 1;
 	return length;
 }
 

@@ -47,7 +47,7 @@ static int
 usage(void)
 {
 	fputs(
-	    "usage: installboot [-N | -F] -r root-PARTUUID [--arch-esp PARTUUID] esp-partition\n"
+	    "usage: installboot [-N | -F] -r root-PARTUUID [--efi=PARTUUID:/EFI/path.efi ...] esp-partition\n"
 	    "  -N previews (default). -F formats the EFI partition and installs UEFI boot files.\n",
 	    stderr);
 	return 2;
@@ -56,16 +56,23 @@ int
 main(int argc, char **argv)
 {
 	int format = 0, mode_seen = 0;
-	const char *path = NULL, *root = NULL, *arch_id = NULL;
+	const char *path = NULL, *root = NULL;
+	struct esp_menu menu = {0};
+	static const uint8_t zero[16];
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "-N") == 0 || strcmp(argv[i], "-F") == 0) {
 			if (mode_seen++)
 				return usage();
 			format = strcmp(argv[i], "-F") == 0;
-		} else if (!strcmp(argv[i], "--arch-esp")) {
-			if (arch_id || ++i == argc)
+		} else if (!strncmp(argv[i], "--efi=", 6)) {
+			const char *id = argv[i] + 6;
+			if (menu.count == ESP_ENTRY_MAX || strlen(id) < 38 ||
+			    id[36] != ':' || !esp_valid_path(id + 37))
 				return usage();
-			arch_id = argv[i];
+			struct esp_entry *e = &menu.entries[menu.count++];
+			if (!uuid_parse(id, 36, e->uuid) || !memcmp(e->uuid, zero, 16))
+				return usage();
+			strcpy(e->path, id + 37);
 		} else if (strcmp(argv[i], "-r") == 0) {
 			if (root || ++i == argc)
 				return usage();
@@ -80,16 +87,11 @@ main(int argc, char **argv)
 	if (!path || !storage_valid_path(path, 1) || !root ||
 	    !uuid_parse(root, strlen(root), uuid))
 		return usage();
-	static const uint8_t zero[16];
 	if (memcmp(uuid, zero, 16) == 0)
 		return usage();
 	uuid_format(uuid, id);
-	char config[512];
-	uint8_t arch[16];
-	if (arch_id && (!uuid_parse(arch_id, strlen(arch_id), arch) ||
-	    !memcmp(arch, zero, 16) || !memcmp(arch, uuid, 16)))
-		return usage();
-	int length = esp_limine_config(config, sizeof(config), uuid, arch_id ? arch : NULL);
+	char config[ESP_CONFIG_MAX];
+	int length = esp_limine_config(config, sizeof(config), uuid, &menu);
 	if (length < 0)
 		return 1;
 	struct memory_file memory = {config, (size_t)length};
@@ -153,9 +155,12 @@ main(int argc, char **argv)
 	    0xd2, 0x11, 0xba, 0x4b, 0, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b};
 	if (!error &&
 	    (!(info.flags & OS_DISK_PARTITION) ||
-		memcmp(info.type_uuid, esp_type, 16) ||
-		(arch_id && !memcmp(info.uuid, arch, 16))))
+		memcmp(info.type_uuid, esp_type, 16)))
 		error = -EINVAL;
+	for (unsigned i = 0; !error && i < menu.count; i++)
+		if (!memcmp(menu.entries[i].uuid, uuid, 16) ||
+		    !memcmp(menu.entries[i].uuid, info.uuid, 16))
+			error = -EINVAL;
 	if (!error && info.first_sector > UINT32_MAX)
 		error = -EOVERFLOW;
 	struct fat32_layout plan;

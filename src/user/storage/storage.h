@@ -68,7 +68,7 @@ void esp_discover(const struct storage_io *, const uint8_t uuid[16], struct esp_
 int esp_valid_path(const char *path);
 /* Returns the config length or a negative errno. */
 int esp_limine_config(char *, size_t, const uint8_t root_uuid[16],
-    const uint8_t *arch_esp_uuid);
+    const struct esp_menu *menu);
 int esp_config_matches(const uint8_t *, size_t, const uint8_t root_uuid[16]);
 int esp_format(const struct storage_io *, uint32_t hidden_sectors,
     uint32_t serial, const struct esp_file files[ESP_FILE_COUNT]);

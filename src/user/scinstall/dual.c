@@ -44,11 +44,8 @@ inspect(struct storage_device *part, const char *parent, unsigned number,
 		slot = &targets->root;
 	else
 		return 0;
-	if (slot == &targets->esp && esp_has_arch(&part->io)) {
-		targets->arch_count++;
-		memcpy(targets->arch_uuid, info.uuid, 16);
-		return 0;
-	}
+	if (slot == &targets->esp)
+		esp_discover(&part->io, info.uuid, &targets->menu);
 	if ((info.flags & OS_DISK_MOUNTED) || !(info.flags & OS_DISK_RAW_WRITE_ALLOWED))
 		return 0;
 	int error = check_header(&part->io);

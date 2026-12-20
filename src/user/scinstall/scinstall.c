@@ -203,6 +203,20 @@ run(char **argv)
 	return 0;
 }
 static int
+install_boot(char *mode, char *uuid, char *path, const struct esp_menu *menu)
+{
+	char options[ESP_ENTRY_MAX][sizeof("--efi=") + 37 + ESP_PATH_MAX];
+	char *args[6 + ESP_ENTRY_MAX] = {"/bin/installboot", mode, "-r", uuid, path};
+	for (unsigned i = 0; i < menu->count; i++) {
+		char id[37];
+		uuid_format(menu->entries[i].uuid, id);
+		snprintf(options[i], sizeof(options[i]), "--efi=%s:%s", id, menu->entries[i].path);
+		args[5 + i] = options[i];
+	}
+	return run(args);
+}
+
+static int
 progress(void *context, const char *path, size_t done, size_t total)
 {
 	const char *action = context;
@@ -326,7 +340,7 @@ main(int argc, char **argv)
 	char model[41] = {0}, ident[256] = {0};
 	struct gpt_layout plan = {0};
 	struct dual_targets targets = {0};
-	char arch_id[37];
+
 	char root_path[40], esp_path[40], inode_text[16], uuid[37];
 	struct sfs_layout fsplan;
 	struct install_tree tree = {0};
@@ -361,11 +375,7 @@ main(int argc, char **argv)
 	if (dual) {
 		stage = "EFI partition preflight";
 		uuid_format(targets.root.uuid, uuid);
-		if (targets.arch_count == 1)
-			uuid_format(targets.arch_uuid, arch_id);
-		char *check[] = {"/bin/installboot", "-N", "-r", uuid, esp_path,
-		    targets.arch_count == 1 ? "--arch-esp" : NULL, arch_id, NULL};
-		error = run(check);
+		error = install_boot("-N", uuid, esp_path, &targets.menu);
 		if (error)
 			goto failed;
 	}
@@ -404,10 +414,13 @@ main(int argc, char **argv)
 	note("Target: %s | %s | serial=%s | %llu bytes\n", path, model, ident,
 	    (unsigned long long)d.io.bytes);
 	if (dual) {
-		if (targets.arch_count == 1)
-			note("Limine: OpenSillicon + Arch Linux\n");
-		else
-			note("Arch Linux entry skipped: %u matching EFI partitions.\n", targets.arch_count);
+		for (unsigned i = 0; i < targets.menu.count; i++) {
+			char id[37];
+			uuid_format(targets.menu.entries[i].uuid, id);
+			note("EFI %.8s %s\n", id, targets.menu.entries[i].path);
+		}
+		note("Limine: %u additional entries%s\n", targets.menu.count,
+		    targets.menu.truncated ? " (scan limit reached)" : "");
 		note("Keep GPT and all other partitions.\n");
 		note("Format EFI: %s (%llu MiB)\n", esp_path,
 		    (unsigned long long)(targets.esp.media_bytes >> 20));
@@ -532,9 +545,7 @@ main(int argc, char **argv)
 		if (error)
 			goto failed;
 	}
-	char *boot[] = {"/bin/installboot", "-F", "-r", uuid, esp_path,
-	    targets.arch_count == 1 ? "--arch-esp" : NULL, arch_id, NULL};
-	error = run(boot);
+	error = install_boot("-F", uuid, esp_path, &targets.menu);
 	if (error)
 		goto failed;
 	stage = "installation journal and filesystem flush";
