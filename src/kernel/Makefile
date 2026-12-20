@@ -90,6 +90,9 @@ $(BUILD_DIR)/pmm.o: src/kernel/mm/pmm.c src/include/kernel/pmm.h \
 		src/include/kernel/boot.h src/include/kernel/spinlock.h src/limine/limine.h | $(BUILD_DIR)
 	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
 
+$(BUILD_DIR)/text_pages.o: src/kernel/mm/text.c src/include/kernel/text.h | $(BUILD_DIR)
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+
 $(BUILD_DIR)/vmm.o: src/kernel/mm/vmm.c src/include/kernel/vmm.h \
 		src/include/arch/x86_64/copy.h \
 		src/include/kernel/pmm.h src/include/kernel/boot.h src/include/kernel/log.h \
@@ -488,7 +491,7 @@ $(BUILD_DIR)/reset.o: src/kernel/arch/x86_64/cpu/reset.c \
 
 KERNEL_OBJECTS := $(BUILD_DIR)/main.o $(BUILD_DIR)/boot.o $(BUILD_DIR)/boot_entropy.o $(BUILD_DIR)/entropy.o $(BUILD_DIR)/random.o $(BUILD_DIR)/rdseed.o $(BUILD_DIR)/pmm.o \
 	$(BUILD_DIR)/virtio_rng.o \
-	$(BUILD_DIR)/vmm.o $(BUILD_DIR)/shm.o $(BUILD_DIR)/heap.o $(BUILD_DIR)/log.o \
+	$(BUILD_DIR)/vmm.o $(BUILD_DIR)/text_pages.o $(BUILD_DIR)/shm.o $(BUILD_DIR)/heap.o $(BUILD_DIR)/log.o \
 	$(BUILD_DIR)/gdt.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_topology.o \
 	$(BUILD_DIR)/smp_asm.o \
 	$(BUILD_DIR)/fpu.o $(BUILD_DIR)/lapic.o $(BUILD_DIR)/acpi.o \

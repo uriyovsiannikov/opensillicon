@@ -38,6 +38,8 @@ enum os_sysctl_kind {
 	X(NET_IPV4_CONFIG, CTL_NET, 2, "net.inet.ip.config", OS_SYSCTL_BYTES) \
 	X(NET_IPV4_DNS, CTL_NET, 3, "net.inet.ip.dns", OS_SYSCTL_BYTES) \
 	X(VM_FREEPAGES, CTL_VM, 1, "vm.freepages", OS_SYSCTL_UINT64) \
+	X(VM_TEXTPAGES, CTL_VM, 2, "vm.textpages", OS_SYSCTL_UINT64) \
+	X(VM_TEXTREFS, CTL_VM, 3, "vm.textrefs", OS_SYSCTL_UINT64) \
 	X(HW_MACHINE, CTL_HW, 1, "hw.machine", OS_SYSCTL_STRING) \
 	X(HW_NCPU, CTL_HW, 3, "hw.ncpu", OS_SYSCTL_INT32) \
 	X(HW_BYTEORDER, CTL_HW, 4, "hw.byteorder", OS_SYSCTL_INT32) \

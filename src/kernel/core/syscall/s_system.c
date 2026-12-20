@@ -3,6 +3,7 @@
 #include "abi/inet.h"
 #include "kernel/cyclone_net.h"
 #include "kernel/pmm.h"
+#include "kernel/text.h"
 #include "kernel/sysinfo.h"
 #include "kernel/heap.h"
 #include "kernel/timer.h"
@@ -94,8 +95,18 @@ static int sysctl_value(const int name[2], struct sysctl_value *value)
 		default:
 			return ENOENT;
 		}
-	} else if (name[0] == CTL_VM && name[1] == VM_FREEPAGES) {
-		value->number.wide = pmm_free_pages();
+	} else if (name[0] == CTL_VM) {
+		switch (name[1]) {
+		case VM_FREEPAGES:
+			value->number.wide = pmm_free_pages();
+			break;
+		case VM_TEXTPAGES:
+		case VM_TEXTREFS:
+			value->number.wide = text_page_count(name[1] == VM_TEXTREFS);
+			break;
+		default:
+			return ENOENT;
+		}
 		value->data = &value->number.wide;
 		value->size = sizeof(value->number.wide);
 		return 0;
