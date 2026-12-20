@@ -86,6 +86,16 @@ format-errors-check: | $(BUILD_DIR)
 
 # Requires KVM with x2APIC support on the host.
 .PHONY: apic-check
-apic-check: check-ovmf iso $(ROOT_IMAGE)
+apic-check: madt-check check-ovmf iso $(ROOT_IMAGE)
 	python3 src/tools/check_nvme.py --apic "$(QEMU)" "$(OVMF_CODE)" \
 		"$(BUILD_DIR)/opensillicon.iso" "$(ROOT_IMAGE)"
+
+.PHONY: madt-check
+madt-check: | $(BUILD_DIR)
+	$(CC) -std=c11 -ffreestanding -ffunction-sections -fdata-sections \
+		-Isrc/include -Isrc/limine -DOPEN_SILLICON_KERNEL \
+		-isystem $(ACPICA_ROOT)/include -c src/kernel/arch/x86_64/firmware/acpi.c \
+		-o $(BUILD_DIR)/test_acpi.o
+	$(CC) -std=c11 -Wall -Wextra -Werror -Isrc/include -Wl,--gc-sections \
+		src/tools/test_madt.c $(BUILD_DIR)/test_acpi.o -o $(BUILD_DIR)/test_madt
+	$(BUILD_DIR)/test_madt
