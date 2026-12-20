@@ -48,22 +48,34 @@ previews the plan. `scinstall --dual --text` runs the interactive text mode.
 
 ## Limine menu
 
-Dual boot mode looks for `/EFI/Linux/arch-linux.efi` on existing FAT32
-EFI partitions of the selected disk. If exactly one partition contains a
-matching x86-64 EFI application, the preview shows
-`Limine: OpenSillicon + Arch Linux`. The new menu offers OpenSillicon,
-Arch Linux, Reboot and Shutdown. OpenSillicon is the default after ten
-seconds. If detection fails or finds multiple matches, the preview
-reports the count and the installed menu contains only OpenSillicon.
-
-The Arch entry uses the original ESP's GPT PARTUUID and the
+During installation, scinstall reads the EFI directories on existing
+FAT32 EFI partitions of the selected disk. The preview lists detected
+paths and the number of additional entries. Each entry uses the original
+partition's GPT PARTUUID and the discovered path with the
 [Limine EFI protocol](https://github.com/Limine-Bootloader/Limine/blob/v12.9.6/CONFIG.md).
-It loads the unified kernel image directly. Arch must supply its own
-initramfs and any required kernel arguments in the image. Options that
-exist only in the original Linux boot menu will not be inherited. Keep
-the original Linux boot entry available and test both choices before
-changing the firmware default. Updating Arch at the same path keeps the
-entry valid. OpenSillicon kernel updates preserve the generated menu.
+The label includes the first eight characters of the PARTUUID.
+
+The scanner checks the x86-64 EFI application header. It prioritizes
+images under `/EFI/Linux/` and unified kernel images (UKIs) identified by
+a `.linux` section in the first 4 KiB of the file. It also recognizes
+shim, GRUB, systemd-boot, Windows Boot Manager, rEFInd and Limine by
+their usual x64 filenames. A shim takes precedence over GRUB in the
+same directory. The scanner uses BOOTX64.EFI only if it finds no other
+recognized loader on that partition.
+
+The menu holds up to eight external entries. Paths may contain ASCII
+letters, digits, spaces, dots, underscores, plus signs and hyphens, up to
+191 bytes including separators. The scanner reads up to 4096 sectors per
+partition and descends up to six directory levels including EFI.
+OpenSillicon remains the default after ten seconds. When loaders are found,
+Reboot and Shutdown follow them. Otherwise only OpenSillicon appears.
+
+A directly launched UKI must supply its own initramfs and required kernel
+arguments. Options from the original Linux boot menu will not be inherited.
+Keep the original boot entry available and test both choices before
+changing the firmware default. OpenSillicon updates preserve the menu.
+If a Linux update renames or moves an image, adjust the corresponding
+path in `/EFI/BOOT/limine.conf` on the new ESP.
 
 ## Boot selection
 
@@ -96,10 +108,11 @@ NVMe image with a FAT32 EFI partition and Btrfs, installs to partitions
 3 and 4, boots without the ISO and checks that a second installation is
 refused. It compares all bytes outside the selected partitions by SHA-256.
 
-To exercise the Arch entry, set `ARCH_TEST_KERNEL` to a local x86-64 Linux
+To exercise multiple loaders, set `EFI_TEST_KERNEL` to a local x86-64 Linux
 kernel image before running `make dual-check`. This variant uses GNU
 objcopy and the systemd EFI stub (override its path with `ARCH_TEST_STUB`)
-to build a temporary UKI with a private initramfs. It verifies Linux reaches
+to build a temporary UKI in a vendor directory with a private initramfs.
+It checks the menu order and duplicate filtering, verifies Linux reaches
 the init process, then tests both firmware actions and OpenSillicon.
 Only the Linux boot uses a temporary overlay because systemd-stub can
 update its own ESP seed files. All writes by the installer, firmware
