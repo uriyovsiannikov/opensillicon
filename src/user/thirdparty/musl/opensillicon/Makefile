@@ -1,6 +1,6 @@
 .PHONY: musl musl-check
-musl: $(LIBC_ARCHIVE)
-musl-check: $(NCURSES_ARCHIVE) $(BUILD_DIR)/modules/e1000.ko musl $(BUILD_DIR)/kernel.elf $(BUILD_DIR)/populate_root $(BUILD_DIR)/shell.elf $(BUILD_DIR)/initramfs.cpio
+musl: $(LIBC_ARCHIVE) $(RTLD) $(SHARED_LIBC)
+musl-check: $(RUNTIME_FILES) $(NCURSES_ARCHIVE) $(BUILD_DIR)/modules/e1000.ko musl $(BUILD_DIR)/kernel.elf $(BUILD_DIR)/populate_root $(BUILD_DIR)/shell.elf $(BUILD_DIR)/initramfs.cpio
 	sh src/user/thirdparty/musl/opensillicon/check.sh
 
 MUSL_PORT := src/user/thirdparty/musl/opensillicon

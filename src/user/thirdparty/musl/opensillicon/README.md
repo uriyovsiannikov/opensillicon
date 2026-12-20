@@ -1,6 +1,6 @@
-# musl migration — static runtime and files
+# musl runtime for OpenSillicon
 
-This is an initial static x86-64 port of musl 1.2.5 to OpenSillicon ABI v26.
+The x86-64 port builds static musl and shared libc.so.1. See the [runtime linker](../../../rtld/README.md) for the ELF ABI.
 musl is now the sole libc in the build graph; the former native libc sources
 and their implementation-specific tests have been removed. Existing binaries,
 libraries and packages from the old runtime must be rebuilt. The OS syscall
@@ -20,7 +20,7 @@ make musl-system-check
 ```
 
 The second target builds kernel.elf, initramfs.cpio, populate_root, shell.elf
-and the e1000 module, and requires QEMU/KVM, OVMF and xorriso. It boots a separate
+and the e1000 module, and requires QEMU/TCG or KVM, OVMF and xorriso. It boots a separate
 ISO and root image under `src/build/musl-check`, running the probe as init.
 It verifies CRT startup, initialized TLS, constructors, malloc/realloc, errno,
 stdio, clock_gettime and ENOSYS for unsupported syscall numbers.
@@ -55,7 +55,7 @@ This is a base-system startup check; it does not establish installer or desktop
 application compatibility. ncurses dependencies are configured and rebuilt
 when the compiler flags or libc archive change, rather than reusing old objects.
 
-Compile static programs using `src/build/musl/sysroot/bin/musl-gcc`,
+The compiler defaults to dynamic PIE. Compile static recovery programs using `src/build/musl/sysroot/bin/musl-gcc`,
 `-static -no-pie -mno-red-zone -Wl,-T,src/user/thirdparty/musl/opensillicon/linker.ld`.
 The linker script includes constructor arrays and TLS segments.
 
@@ -172,7 +172,7 @@ when it has no nameserver. New root images no longer hardcode a nameserver.
 
 Threads, vfork and other unmapped calls are unsupported, with ENOSYS.
 The thread ID startup hook supports the initial thread only; clone is disabled.
-Shared libc and the dynamic loader are not built.
+The runtime linker is built separately from musl.
 
 Remaining migration stages:
 

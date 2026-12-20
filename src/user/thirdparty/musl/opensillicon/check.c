@@ -780,6 +780,7 @@ static int module_file_check(void)
  return 0;
 }
 
+#ifndef MUSL_CHECK_SHARED
 /* Switch to the mapping that __unmapself must remove, with no C frame left
  * on that stack. The callee must complete its native exit without returning. */
 _Noreturn void unmapself_on_stack(void *top, void *base, size_t length);
@@ -811,6 +812,7 @@ static int unmapself_check(void)
  }
  return 0;
 }
+#endif
 static int clear_tid_check(void)
 {
  CHECK(__os_raw(SYSCALL_SET_TID_ADDRESS,4,0,0,0,0,0)==-EFAULT);
@@ -1265,12 +1267,14 @@ static int poll_check(void)
 }
 static int dns_check(void)
 {
- struct resolvconf conf;
  unsigned char dhcp_dns[4];
  size_t length=sizeof dhcp_dns;
  CHECK(sysctlbyname("net.inet.ip.dns",dhcp_dns,&length,NULL,0)==0 && length==sizeof dhcp_dns);
+#ifndef MUSL_CHECK_SHARED
+ struct resolvconf conf;
  CHECK(__get_resolv_conf(&conf,NULL,0)==0 && conf.nns==1 &&
      conf.ns[0].family==AF_INET && !memcmp(conf.ns[0].addr,dhcp_dns,4));
+#endif
  unsigned char config[12];
  length=sizeof config;
  CHECK(sysctlbyname("net.inet.ip.config",config,&length,NULL,0)==0 && length==sizeof config);
@@ -1323,7 +1327,9 @@ static int dns_check(void)
  int status;
  CHECK(waitpid(child,&status,0)==child && WIFEXITED(status) && !WEXITSTATUS(status));
  CHECK(unlink("/etc/resolv.conf")==0);
+#ifndef MUSL_CHECK_SHARED
  CHECK(__get_resolv_conf(&conf,NULL,0)==0 && !memcmp(conf.ns[0].addr,dhcp_dns,4));
+#endif
  return 0;
 }
 static int flock_check(void)
@@ -2359,8 +2365,10 @@ int main(int argc, char **argv)
  CHECK(__os_raw(SYSCALL_EXECVE,(long)"/sbin/init",1,0,0,0,0)==-EFAULT);
  struct timespec t;
  if(clock_gettime(CLOCK_MONOTONIC,&t)) return 5;
+#ifndef MUSL_CHECK_SHARED
  int unmapself_result=unmapself_check();
  if(unmapself_result) return unmapself_result;
+#endif
  int clear_tid_result=clear_tid_check();
  if(clear_tid_result) return clear_tid_result;
  int spawn_result=spawn_check();

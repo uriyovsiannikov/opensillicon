@@ -14,7 +14,7 @@ out = root / 'src/build/openssh-server-probe'
 out.mkdir(parents=True, exist_ok=True)
 def run(*args):
     subprocess.run([str(x) for x in args], check=True, stdout=subprocess.DEVNULL)
-run('make', '-j4', 'kernel', 'src/build/populate_root', 'src/build/shell.elf', 'src/build/initramfs.cpio', 'src/build/modules/e1000.ko', 'src/build/coreutils/echo.elf')
+run('make', '-j4', 'kernel', 'src/build/populate_root', 'src/build/shell.elf', 'src/build/ld-opensillicon.so.1', 'src/build/rescue-sh.elf', 'src/build/initramfs.cpio', 'src/build/modules/e1000.ko', 'src/build/coreutils/echo.elf')
 port = root / 'src/build/openssh-port'
 fixture = tempfile.TemporaryDirectory(prefix='server-test-', dir=out)
 host = Path(fixture.name)
@@ -41,7 +41,8 @@ run(cc, '-nostdlib', '-static', '-no-pie', '-Wl,-z,noexecstack', '-T', 'src/user
     'src/build/musl/sysroot/lib/libc.a', '-lgcc', '-o', out/'init.elf')
 run('python3', 'src/tools/packers/mksilliconfs.py', out/'root.img', '--inodes', '1024',
     '--reserve-mib', '32', '--size-from', out/'init.elf')
-run('src/build/populate_root', out/'root.img', out/'init.elf', 'src/build/shell.elf', '--module', 'src/build/modules/e1000.ko')
+run('src/build/populate_root', out/'root.img', out/'init.elf', 'src/build/shell.elf', '--runtime',
+    'src/build/ld-opensillicon.so.1', 'src/build/musl/sysroot/lib/libc.so.1', 'src/build/rescue-sh.elf', '--module', 'src/build/modules/e1000.ko')
 iso = out/'iso'
 (iso/'EFI/BOOT').mkdir(parents=True, exist_ok=True)
 (iso/'boot').mkdir(exist_ok=True)

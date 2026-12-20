@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+accel = os.environ.get("QEMU_ACCEL", "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg")
+cpu = "host" if accel == "kvm" else "max"
 out = Path('src/build/musl-system-check').resolve()
 out.mkdir(parents=True, exist_ok=True)
 log = out / 'serial.log'
@@ -18,8 +20,8 @@ if not firmware or not os.path.isfile(firmware) or not os.access(firmware, os.R_
 with tempfile.TemporaryDirectory(prefix='musl-qmp-') as temporary:
     qmp_path = str(Path(temporary) / 'qmp.sock')
     q = subprocess.Popen([
-        'qemu-system-x86_64', '-accel', 'kvm', '-machine', 'q35',
-        '-cpu', 'host', '-m', '1024', '-smp', '2',
+        'qemu-system-x86_64', '-accel', accel, '-machine', 'q35',
+        '-cpu', cpu, '-m', '1024', '-smp', '2',
         '-drive', 'if=pflash,format=raw,readonly=on,file=' + firmware,
         '-cdrom', 'src/build/opensillicon-live.iso',
         '-netdev', 'user,id=net0,net=10.15.3.0/24,host=10.15.3.2,dhcpstart=10.15.3.15',
