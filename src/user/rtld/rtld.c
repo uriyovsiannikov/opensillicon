@@ -1,11 +1,12 @@
 /* Freestanding x86-64 ELF interpreter. No self relocations or libc calls. */
 #include <abi/syscall.h>
+#include <abi/exec.h>
 #include <elf.h>
 #include <stdint.h>
 #include <stddef.h>
 
 #define MAX_OBJECTS 48
-#define MAX_PHDR 32
+#define MAX_PHDR OS_LIBRARY_MAX_TEXT
 #define PAGE 4096UL
 #define DOWN(x) ((x) & -PAGE)
 #define UP(x) DOWN((x) + PAGE - 1)
@@ -81,6 +82,8 @@ static long open_lib(const char *dir, const char *name)
 static void map_library(struct object *o)
 {
 	Elf64_Ehdr h;
+	struct os_library_text text[MAX_PHDR];
+	size_t count = 0;
 	Addr end = 0;
 	long fd = open_lib("/lib/",o->name);
 	if (fd < 0) fd = open_lib("/usr/lib/",o->name);
@@ -99,18 +102,23 @@ static void map_library(struct object *o)
 		if (p->p_type == PT_TLS && p->p_memsz) fail("DSO TLS unsupported");
 		if (p->p_type != PT_LOAD || (!p->p_memsz && !p->p_filesz)) continue;
 		if (p->p_filesz > p->p_memsz || DOWN(p->p_vaddr) < end ||
-		    p->p_vaddr > (1UL<<30) || p->p_memsz > (1UL<<30)-p->p_vaddr ||
+		    p->p_vaddr > OS_LIBRARY_MAX_SPAN || p->p_memsz > OS_LIBRARY_MAX_SPAN-p->p_vaddr ||
 		    !(p->p_flags & PF_R) || (p->p_flags & (PF_W|PF_X)) == (PF_W|PF_X) ||
 		    p->p_align > PAGE || (p->p_offset ^ p->p_vaddr) % PAGE)
 			fail("invalid LOAD");
+		if ((p->p_flags & PF_X) && p->p_filesz)
+			text[count++] = (struct os_library_text){
+				p->p_vaddr, p->p_offset, p->p_filesz
+			};
 		end = UP(p->p_vaddr + p->p_memsz);
 	}
-	long base = sys(MMAP,end,3,0);
+	long base = count ? __os_raw(SYSCALL_MAP_LIBRARY, fd, end, (long)text,
+	    count, 0, 0) : sys(MMAP,end,3,0);
 	if (!end || base <= 0) fail("mmap failed");
 	o->base = base;
 	for (size_t i = 0; i < o->count; i++) {
 		Elf64_Phdr *p = o->ph+i;
-		if (p->p_type == PT_LOAD && p->p_filesz)
+		if (p->p_type == PT_LOAD && !(p->p_flags & PF_X) && p->p_filesz)
 			read_at(fd,p->p_offset,(void *)(base+p->p_vaddr),p->p_filesz);
 	}
 	sys(CLOSE,fd,0,0);
