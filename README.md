@@ -36,6 +36,24 @@ make root      # build the root filesystem
 make run-gui   # graphical display
 ```
 
+## NVMe storage
+
+The x86_64 kernel probes PCIe NVMe controllers at boot. It exposes namespace
+1 on up to four controllers as `/dev/nvme0n1` through `/dev/nvme3n1`.
+GPT partitions use names such as `/dev/nvme0n1p2`. The current driver
+supports 512-byte and 4096-byte logical sectors without metadata, polls
+one command at a time and transfers up to 4 KiB per command. Pass
+`nvme=off` on the kernel command line to skip this probe.
+
+Run `make nvme-check` with QEMU and OVMF installed to boot temporary
+copies of the root image at both sector sizes. The test checks for init
+on the serial console and a persisted boot log on each virtual disk.
+
+Build the Live USB image with `make live-iso`. Choose OpenSillicon Live
+to inspect `/tmp/btlog.log` and `blkconf -l`. The installer replaces the
+entire selected disk, including all existing partitions. Back up data
+before confirming installation.
+
 ## source map
 
 - `src/kernel/` - kernel, architecture code, drivers, filesystems, and networking.

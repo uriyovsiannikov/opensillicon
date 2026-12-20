@@ -56,3 +56,8 @@ clean:
 	rm -rf $(BUILD_DIR)
 
 include src/user/thirdparty/musl/opensillicon/Makefile
+
+.PHONY: nvme-check
+nvme-check: check-ovmf iso $(ROOT_IMAGE)
+	python3 src/tools/check_nvme.py "$(QEMU)" "$(QEMU_CPU)" "$(OVMF_CODE)" \
+		"$(BUILD_DIR)/opensillicon.iso" "$(ROOT_IMAGE)"
