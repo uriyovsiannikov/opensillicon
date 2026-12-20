@@ -48,3 +48,8 @@ cc -Wall -Wextra -Werror -fsanitize=address,undefined \
     -o src/build/test_iwl_fw
 src/build/test_iwl_fw src/build/iwl-fw/iwlwifi-bz-b0-hr-b0-100.ucode
 ```
+
+`make iwl-check IWL_FW_DIR=src/build/iwl-fw` runs the probe and parser
+tests and mounts the built root image in a host test. It reads the
+firmware through the kernel driver API and compares every byte with
+the local source file.
