@@ -14,16 +14,17 @@ smp_topology_build(const struct limine_mp_response *response,
 
 	if (response == NULL || cpus == NULL || cpu_count == NULL ||
 	    response->cpu_count == 0 || response->cpu_count > SMP_MAX_CPUS ||
-	    response->cpu_count > capacity || response->cpus == NULL ||
-	    (response->flags & LIMINE_MP_RESPONSE_X86_64_X2APIC) != 0)
+	    response->cpu_count > capacity || response->cpus == NULL)
 		return false;
 	count = (size_t)response->cpu_count;
+	uint32_t broadcast = (response->flags & LIMINE_MP_RESPONSE_X86_64_X2APIC)
+	    ? UINT32_MAX : UINT8_MAX;
 
 	/* Validate every Limine record before touching the output topology. */
 	for (size_t i = 0; i < count; i++) {
 		struct limine_mp_info *info = response->cpus[i];
 
-		if (info == NULL || info->lapic_id > UINT8_MAX)
+		if (info == NULL || info->lapic_id >= broadcast)
 			return false;
 		for (size_t j = 0; j < i; j++) {
 			if (response->cpus[j]->lapic_id == info->lapic_id ||

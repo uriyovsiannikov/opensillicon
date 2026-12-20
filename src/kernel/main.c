@@ -379,7 +379,7 @@ __attribute__((used, section(".limine_requests")))
 static volatile struct limine_mp_request mp_request = {
 	.id = LIMINE_MP_REQUEST_ID,
 	.revision = 0,
-	.flags = 0
+	.flags = LIMINE_MP_REQUEST_X86_64_X2APIC
 };
 
 __attribute__((used, section(".limine_requests_end")))
@@ -605,7 +605,7 @@ _start(void)
 		klog_status("LAPIC", false, "local APIC initialization failed");
 		kernel_halt();
 	}
-	klog_status("LAPIC", true, NULL);
+	klog_status(lapic_is_x2apic() ? "x2APIC" : "xAPIC", true, NULL);
 	if (!timer_init(tsc_frequency_request.response == NULL ? 0 :
 	    tsc_frequency_request.response->frequency)) {
 		klog_status("scheduler timer", false, "LAPIC timer initialization failed");

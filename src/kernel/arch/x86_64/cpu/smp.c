@@ -20,7 +20,6 @@
 #define CPUID_FEATURE_TSC (1U << 4)
 #define GDT_TSS_SELECTOR 0x30U
 #define GDT_BOOTSTRAP_CODE_SELECTOR 0x28U
-#define CPUID_FEATURE_APIC (1U << 9)
 #define IDT_ENTRIES 256U
 #define IDT_INTERRUPT_GATE 0x8eU
 #define USER_PROBE_PAGE 4096U
@@ -93,23 +92,6 @@ smp_reschedule_interrupt(struct interrupt_frame *frame)
 {
 	lapic_eoi();
 	return process_reschedule_ipi(frame);
-}
-
-static bool
-current_apic_id(uint32_t *apic_id)
-{
-	uint32_t eax = 1;
-	uint32_t ebx;
-	uint32_t ecx;
-	uint32_t edx;
-
-	__asm__ volatile ("cpuid" : "+a" (eax), "=b" (ebx), "=c" (ecx),
-	    "=d" (edx));
-	(void)ecx;
-	if ((edx & CPUID_FEATURE_APIC) == 0)
-		return false;
-	*apic_id = ebx >> 24;
-	return true;
 }
 
 static bool
@@ -234,12 +216,11 @@ smp_init(struct limine_mp_response *response, uint64_t tsc_frequency,
     uint32_t idle_timer_count)
 {
 	size_t cpu_count;
-	uint32_t local_apic_id;
 
 	if (tsc_frequency == 0 || idle_timer_count == 0 ||
 	    !current_tsc_available() ||
-	    response == NULL || !current_apic_id(&local_apic_id) ||
-	    local_apic_id != response->bsp_lapic_id)
+	    response == NULL || lapic_id() != response->bsp_lapic_id ||
+	    ((response->flags & LIMINE_MP_RESPONSE_X86_64_X2APIC) != 0) != lapic_is_x2apic())
 		return false;
 	if (!smp_topology_build(response, cpus, SMP_MAX_CPUS, &cpu_count))
 		return false;
@@ -325,7 +306,6 @@ smp_ap_entry(struct limine_mp_info *info)
 	uintptr_t cpu_address;
 	uintptr_t cpu_base = (uintptr_t)cpus;
 	uintptr_t cpu_end = cpu_base + sizeof(cpus);
-	uint32_t local_apic_id;
 
 	__asm__ volatile ("cli; cld" : : : "memory");
 	cpu = info == NULL ? NULL :
@@ -334,8 +314,7 @@ smp_ap_entry(struct limine_mp_info *info)
 	if (cpu == NULL || cpu_address < cpu_base || cpu_address >= cpu_end ||
 	    (cpu_address - cpu_base) % sizeof(cpus[0]) != 0 ||
 	    (cpu_address - cpu_base) / sizeof(cpus[0]) >= discovered_count ||
-	    cpu->bsp || cpu->apic_id != info->lapic_id ||
-	    !current_apic_id(&local_apic_id) || local_apic_id != info->lapic_id) {
+	    cpu->bsp || cpu->apic_id != info->lapic_id) {
 		for (;;)
 			__asm__ volatile ("cli; hlt" : : : "memory");
 	}

@@ -7,6 +7,7 @@
 #define APIC_BASE_ENABLE (1ULL << 11)
 #define APIC_BASE_X2 (1ULL << 10)
 #define APIC_PHYSICAL_MASK 0x000ffffffffff000ULL
+#define X2APIC_MSR(offset) (0x800U + ((offset) >> 4))
 #define LAPIC_SVR 0x0f0U
 #define LAPIC_ID 0x020U
 #define LAPIC_TPR 0x080U
@@ -33,6 +34,19 @@
 
 static volatile uint32_t *lapic_registers;
 static uint64_t lapic_physical;
+static bool x2apic;
+
+bool
+lapic_is_x2apic(void)
+{
+	return x2apic;
+}
+
+static bool
+lapic_ready(void)
+{
+	return x2apic || lapic_registers != NULL;
+}
 
 static inline void
 outb(uint16_t port, uint8_t value)
@@ -69,84 +83,23 @@ write_msr(uint32_t msr, uint64_t value)
 static uint32_t
 lapic_read(uint32_t offset)
 {
+	if (x2apic)
+		return (uint32_t)read_msr(X2APIC_MSR(offset));
 	return lapic_registers[offset / sizeof(uint32_t)];
 }
 
 static void
 lapic_write(uint32_t offset, uint32_t value)
 {
-	lapic_registers[offset / sizeof(uint32_t)] = value;
+	if (x2apic)
+		write_msr(X2APIC_MSR(offset), value);
+	else
+		lapic_registers[offset / sizeof(uint32_t)] = value;
 }
 
-bool
-lapic_init(void)
+static void
+lapic_setup(void)
 {
-	uint64_t apic_base;
-	uint64_t physical;
-	uint64_t virtual_address;
-	uint32_t eax = 1;
-	uint32_t ebx;
-	uint32_t ecx;
-	uint32_t edx;
-
-	if (lapic_registers != NULL || vmm_kernel_address_space() == NULL)
-		return false;
-	__asm__ volatile ("cpuid" : "+a" (eax), "=b" (ebx), "=c" (ecx),
-	    "=d" (edx));
-	if ((edx & (1U << 9)) == 0)
-		return false;
-	apic_base = read_msr(IA32_APIC_BASE);
-	if ((apic_base & APIC_BASE_X2) != 0)
-		return false;
-	physical = apic_base & APIC_PHYSICAL_MASK;
-	if (physical == 0)
-		return false;
-	apic_base = (apic_base & ~APIC_BASE_X2) | APIC_BASE_ENABLE;
-	write_msr(IA32_APIC_BASE, apic_base);
-	virtual_address = vmm_vmalloc_start();
-	if (!vmm_map_page(vmm_kernel_address_space(), virtual_address, physical,
-	    VMM_WRITE | VMM_UNCACHED))
-		return false;
-	lapic_registers = (volatile uint32_t *)(uintptr_t)virtual_address;
-	lapic_physical = physical;
-	(void)lapic_read(LAPIC_ID);
-	lapic_write(LAPIC_LVT_TIMER,
-	    lapic_read(LAPIC_LVT_TIMER) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_LVT_THERMAL,
-	    lapic_read(LAPIC_LVT_THERMAL) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_LVT_PERF,
-	    lapic_read(LAPIC_LVT_PERF) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_LVT_LINT0,
-	    lapic_read(LAPIC_LVT_LINT0) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_LVT_LINT1,
-	    lapic_read(LAPIC_LVT_LINT1) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_LVT_ERROR,
-	    lapic_read(LAPIC_LVT_ERROR) | LAPIC_LVT_MASKED);
-	lapic_write(LAPIC_SVR, 0x1ffU);
-	return true;
-}
-
-bool
-lapic_ap_init(uint32_t expected_apic_id)
-{
-	uint64_t apic_base;
-	uint32_t eax = 1;
-	uint32_t ebx;
-	uint32_t ecx;
-	uint32_t edx;
-
-	if (lapic_registers == NULL || expected_apic_id > UINT8_MAX)
-		return false;
-	__asm__ volatile ("cpuid" : "+a" (eax), "=b" (ebx), "=c" (ecx),
-	    "=d" (edx));
-	if ((edx & (1U << 9)) == 0)
-		return false;
-	apic_base = read_msr(IA32_APIC_BASE);
-	if ((apic_base & APIC_BASE_X2) != 0 ||
-	    (apic_base & APIC_PHYSICAL_MASK) != lapic_physical)
-		return false;
-	write_msr(IA32_APIC_BASE, apic_base | APIC_BASE_ENABLE);
-	(void)lapic_read(LAPIC_ID);
 	lapic_write(LAPIC_TPR, 0);
 	lapic_write(LAPIC_LVT_TIMER,
 	    lapic_read(LAPIC_LVT_TIMER) | LAPIC_LVT_MASKED);
@@ -161,64 +114,112 @@ lapic_ap_init(uint32_t expected_apic_id)
 	lapic_write(LAPIC_LVT_ERROR,
 	    lapic_read(LAPIC_LVT_ERROR) | LAPIC_LVT_MASKED);
 	lapic_write(LAPIC_SVR, 0x1ffU);
-	return lapic_id() == expected_apic_id;
+}
+
+static bool
+local_base(uint64_t *base)
+{
+	uint32_t eax = 1, ebx, ecx, edx;
+	__asm__ volatile ("cpuid" : "+a" (eax), "=b" (ebx), "=c" (ecx),
+	    "=d" (edx));
+	if (!(edx & (1U << 9)))
+		return false;
+	*base = read_msr(IA32_APIC_BASE);
+	return !(*base & APIC_BASE_X2) ||
+	    ((*base & APIC_BASE_ENABLE) && (ecx & (1U << 21)));
+}
+
+bool
+lapic_init(void)
+{
+	uint64_t base;
+	if (lapic_ready() || !vmm_kernel_address_space() || !local_base(&base))
+		return false;
+	/* Keep the mode selected by firmware and Limine, including locked x2APIC. */
+	if (base & APIC_BASE_X2) {
+		x2apic = true;
+	} else {
+		uint64_t physical = base & APIC_PHYSICAL_MASK;
+		uint64_t address = vmm_vmalloc_start();
+		if (!physical || !vmm_map_page(vmm_kernel_address_space(), address,
+		    physical, VMM_WRITE | VMM_UNCACHED))
+			return false;
+		write_msr(IA32_APIC_BASE, base | APIC_BASE_ENABLE);
+		lapic_registers = (volatile uint32_t *)(uintptr_t)address;
+		lapic_physical = physical;
+	}
+	lapic_setup();
+	return true;
+}
+
+bool
+lapic_ap_init(uint32_t expected_apic_id)
+{
+	uint64_t base;
+	if (!lapic_ready() || !local_base(&base) ||
+	    ((base & APIC_BASE_X2) != 0) != x2apic)
+		return false;
+	if (!x2apic) {
+		if ((base & APIC_PHYSICAL_MASK) != lapic_physical)
+			return false;
+		write_msr(IA32_APIC_BASE, base | APIC_BASE_ENABLE);
+	}
+	if (lapic_id() != expected_apic_id)
+		return false;
+	lapic_setup();
+	return true;
 }
 
 uint32_t
 lapic_id(void)
 {
+	if (x2apic)
+		return lapic_read(LAPIC_ID);
 	return lapic_registers == NULL ? UINT32_MAX : lapic_read(LAPIC_ID) >> 24;
+}
+
+static bool
+lapic_send(uint32_t apic_id, uint32_t command)
+{
+	uint32_t polls;
+	if (!lapic_ready() || apic_id == UINT32_MAX)
+		return false;
+	if (x2apic) {
+		/* Publish shared requests before the non-serializing ICR write. */
+		__asm__ volatile ("mfence; lfence" ::: "memory");
+		write_msr(X2APIC_MSR(LAPIC_ICR_LOW), ((uint64_t)apic_id << 32) | command);
+		return true;
+	}
+	if (apic_id >= UINT8_MAX)
+		return false;
+	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
+		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
+			break;
+		__asm__ volatile ("pause" : : : "memory");
+	}
+	if (polls == LAPIC_IPI_POLL_LIMIT)
+		return false;
+	lapic_write(LAPIC_ICR_HIGH, apic_id << 24);
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	lapic_write(LAPIC_ICR_LOW, command);
+	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
+		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
+			return true;
+		__asm__ volatile ("pause" : : : "memory");
+	}
+	return false;
 }
 
 bool
 lapic_send_ipi(uint32_t apic_id, uint8_t vector)
 {
-	uint32_t polls;
-
-	if (lapic_registers == NULL || apic_id > UINT8_MAX || vector < 32 ||
-	    vector == UINT8_MAX)
-		return false;
-	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
-		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
-			break;
-		__asm__ volatile ("pause" : : : "memory");
-	}
-	if (polls == LAPIC_IPI_POLL_LIMIT)
-		return false;
-	lapic_write(LAPIC_ICR_HIGH, apic_id << 24);
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-	lapic_write(LAPIC_ICR_LOW, vector);
-	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
-		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
-			return true;
-		__asm__ volatile ("pause" : : : "memory");
-	}
-	return false;
+	return vector >= 32 && vector != UINT8_MAX && lapic_send(apic_id, vector);
 }
 
 bool
 lapic_send_nmi(uint32_t apic_id)
 {
-	uint32_t polls;
-
-	if (lapic_registers == NULL || apic_id > UINT8_MAX)
-		return false;
-	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
-		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
-			break;
-		__asm__ volatile ("pause" : : : "memory");
-	}
-	if (polls == LAPIC_IPI_POLL_LIMIT)
-		return false;
-	lapic_write(LAPIC_ICR_HIGH, apic_id << 24);
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-	lapic_write(LAPIC_ICR_LOW, 4U << 8);
-	for (polls = 0; polls < LAPIC_IPI_POLL_LIMIT; polls++) {
-		if ((lapic_read(LAPIC_ICR_LOW) & (1U << 12)) == 0)
-			return true;
-		__asm__ volatile ("pause" : : : "memory");
-	}
-	return false;
+	return lapic_send(apic_id, 4U << 8);
 }
 
 bool
@@ -232,7 +233,7 @@ lapic_timer_calibrate(uint32_t frequency, uint32_t *initial_count)
 	bool started = false;
 	bool completed = false;
 
-	if (lapic_registers == NULL || frequency == 0 || initial_count == NULL)
+	if (!lapic_ready() || frequency == 0 || initial_count == NULL)
 		return false;
 	pit_count = PIT_FREQUENCY / frequency;
 	if (pit_count == 0 || pit_count > UINT16_MAX)
@@ -275,7 +276,7 @@ lapic_timer_calibrate(uint32_t frequency, uint32_t *initial_count)
 bool
 lapic_timer_start(uint8_t vector, uint32_t initial_count)
 {
-	if (lapic_registers == NULL || vector < 32 || vector == 255 ||
+	if (!lapic_ready() || vector < 32 || vector == 255 ||
 	    initial_count == 0)
 		return false;
 	lapic_write(LAPIC_TIMER_DIVIDE, 0x3U);
@@ -287,6 +288,6 @@ lapic_timer_start(uint8_t vector, uint32_t initial_count)
 void
 lapic_eoi(void)
 {
-	if (lapic_registers != NULL)
+	if (lapic_ready())
 		lapic_write(LAPIC_EOI, 0);
 }
