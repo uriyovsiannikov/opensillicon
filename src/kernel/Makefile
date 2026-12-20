@@ -412,6 +412,9 @@ $(BUILD_DIR)/e1000.o: src/kernel/drivers/net/e1000/e1000.c src/include/kernel/e1
 $(BUILD_DIR)/e1000_reset.o: src/kernel/drivers/net/e1000/e1000_reset.c src/include/kernel/e1000.h | $(BUILD_DIR)
 	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
 
+$(BUILD_DIR)/nvme.o: src/kernel/drivers/storage/nvme.c src/include/arch/x86_64/nvme.h | $(BUILD_DIR)
+	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
+
 $(BUILD_DIR)/ahci.o: src/kernel/drivers/storage/ahci.c \
 		src/include/arch/x86_64/ahci.h src/include/arch/x86_64/pci.h \
 		src/include/kernel/block.h src/include/kernel/errno.h src/include/kernel/dma.h src/include/kernel/pmm.h \
@@ -489,7 +492,7 @@ KERNEL_OBJECTS := $(BUILD_DIR)/main.o $(BUILD_DIR)/boot.o $(BUILD_DIR)/boot_entr
 	$(BUILD_DIR)/gdt.o $(BUILD_DIR)/smp.o $(BUILD_DIR)/smp_topology.o \
 	$(BUILD_DIR)/smp_asm.o \
 	$(BUILD_DIR)/fpu.o $(BUILD_DIR)/lapic.o $(BUILD_DIR)/acpi.o \
-	$(BUILD_DIR)/ioapic.o $(BUILD_DIR)/reset.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/block.o \
+	$(BUILD_DIR)/ioapic.o $(BUILD_DIR)/reset.o $(BUILD_DIR)/ahci.o $(BUILD_DIR)/nvme.o $(BUILD_DIR)/block.o \
 	$(BUILD_DIR)/block_silliconfs.o $(BUILD_DIR)/gpt.o $(BUILD_DIR)/root_device.o $(BUILD_DIR)/mount.o \
 	$(BUILD_DIR)/pci.o $(BUILD_DIR)/pci_resource.o $(BUILD_DIR)/dma.o \
 	$(BUILD_DIR)/nouveau_device.o $(BUILD_DIR)/nouveau_pci.o \

@@ -43,6 +43,7 @@
 #include "kernel/framebuffer_device.h"
 #include "kernel/nouveau.h"
 #include "arch/x86_64/ahci.h"
+#include "arch/x86_64/nvme.h"
 #include "arch/x86_64/fpu.h"
 #include "arch/x86_64/lapic.h"
 #include "arch/x86_64/acpi.h"
@@ -55,7 +56,7 @@
 #define MAIN_EEXIST 17
 #define MAIN_ENOTDIR 20
 
-static struct block_device *ahci_root_device;
+static struct block_device *disk_root_device;
 static struct block_silliconfs_adapter root_adapter;
 static const char *boot_cmdline(void);
 
@@ -111,7 +112,7 @@ mount_disk_root(void)
 		if (!block_silliconfs_init(&root_adapter, candidate) ||
 		    silliconfs_mount(&root_adapter.filesystem, &root) != 0)
 			continue;
-		ahci_root_device = candidate;
+		disk_root_device = candidate;
 		klog("disk root selected: ");
 		klog(candidate->name);
 		klog("\n");
@@ -205,7 +206,7 @@ mount_system_root(const struct limine_file *live_root)
 	if (live_root != NULL)
 		live_block_device.mounted = true;
 	else
-		ahci_root_device->mounted = true;
+		disk_root_device->mounted = true;
 	error = vfs_replace_root(disk_root);
 	vnode_put(disk_root);
 	if (error != 0) {
@@ -254,6 +255,7 @@ mount_system_root(const struct limine_file *live_root)
 		klog_status("devfs", true, NULL);
 }
 
+static bool boot_has_option(const char *option);
 static uint64_t pci_device_count;
 static bool qemu_e1000_present;
 static bool i219_present;
@@ -291,6 +293,9 @@ record_pci_device(const struct pci_device_info *device, void *context)
 		}
 	}
 #endif
+	if (device->class_code == 1 && device->subclass == 8 &&
+	    device->programming_interface == 2 && !boot_has_option("nvme=off"))
+		nvme_discover(device);
 	if (device->class_code == 0x01 && device->subclass == 0x06 &&
 	    device->programming_interface == 0x01) {
 		size_t disks = ahci_discover(device);
@@ -730,7 +735,7 @@ virtio_rng_probe_done:
 			klog("; boot continues without network\n");
 		}
 	}
-	if (info.live_root == NULL && block_flush(ahci_root_device) != 0) {
+	if (info.live_root == NULL && block_flush(disk_root_device) != 0) {
 		klog("root block flush failed\n");
 		kernel_halt();
 	}
