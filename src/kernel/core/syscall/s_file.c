@@ -1,5 +1,10 @@
 #include "syscall_internal.h"
 #include "abi/stat.h"
+#include "abi/exec.h"
+#include "kernel/heap.h"
+#include "kernel/log.h"
+#include "kernel/pmm.h"
+#include "kernel/text.h"
 #include "abi/dirent.h"
 
 #include "kernel/mount.h"
@@ -157,6 +162,101 @@ done:
 	return frame;
 }
 
+/* Explicit-offset reads leave the open description's seek position alone.
+ * All VFS I/O runs before taking any address-space or cache lock. */
+static int
+load_text(struct fd_object *file, uint64_t inode,
+    const struct os_library_text *segment, uint64_t *frames, uint8_t *buffer)
+{
+	uint64_t address = segment->address;
+	uint64_t offset = segment->offset;
+	uint64_t left = segment->size;
+	while (left) {
+		size_t start = address % PMM_PAGE_SIZE;
+		size_t amount = PMM_PAGE_SIZE - start;
+		size_t done = 0;
+		if (amount > left)
+			amount = left;
+		for (size_t i = 0; i < start; i++)
+			buffer[i] = 0;
+		for (size_t i = start + amount; i < PMM_PAGE_SIZE; i++)
+			buffer[i] = 0;
+		while (done < amount) {
+			size_t n = 0;
+			int error = file->operations->read(file->context, offset + done,
+			    buffer + start + done, amount - done, &n);
+			if (error)
+				return error;
+			if (!n || n > amount - done)
+				return -EIO;
+			done += n;
+		}
+		if (!text_page_acquire(inode, offset, buffer, &frames[address / PMM_PAGE_SIZE]))
+			return -ENOMEM;
+		address += amount;
+		offset += amount;
+		left -= amount;
+	}
+	return 0;
+}
+
+static int
+map_library(struct fd_object *file, uint64_t span, uint64_t user_segments,
+    uint64_t count, uint64_t *base)
+{
+	struct os_library_text segments[OS_LIBRARY_MAX_TEXT];
+	struct address_space *space = vmm_active_address_space();
+	struct fd_metadata meta;
+	const uint64_t pages = span / PMM_PAGE_SIZE;
+	uint64_t end = 0;
+	int error;
+
+	if (!file || !file->operations->read || !file->operations->stat)
+		return -EBADF;
+	if (!span || span > OS_LIBRARY_MAX_SPAN || span % PMM_PAGE_SIZE ||
+	    !count || count > OS_LIBRARY_MAX_TEXT)
+		return -EINVAL;
+	if (!vmm_copy_from_user(space, segments, user_segments, count * sizeof(*segments)))
+		return -EFAULT;
+	error = file->operations->stat(file->context, &meta);
+	if (error)
+		return error;
+	if (meta.type != VNODE_REGULAR || !file->operations->seek)
+		return -EINVAL;
+	for (size_t i = 0; i < count; i++) {
+		const struct os_library_text *t = &segments[i];
+		if (!t->size || t->address < end || t->address >= span ||
+		    t->size > span - t->address || t->offset >= meta.size ||
+		    t->size > meta.size - t->offset ||
+		    t->offset % PMM_PAGE_SIZE != t->address % PMM_PAGE_SIZE)
+			return -EINVAL;
+		end = (t->address + t->size + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+	}
+
+	uint64_t *frames = kheap_alloc(pages * sizeof(*frames));
+	if (!frames)
+		return -ENOMEM;
+	uint8_t *buffer = kheap_alloc(PMM_PAGE_SIZE);
+	if (!buffer) {
+		(void)kheap_free(frames);
+		return -ENOMEM;
+	}
+	for (size_t i = 0; i < pages; i++)
+		frames[i] = 0;
+	for (size_t i = 0; i < count && !error; i++)
+		error = load_text(file, meta.inode, &segments[i], frames, buffer);
+	(void)kheap_free(buffer);
+	if (!error)
+		error = vmm_map_library(space, span, frames, base);
+	if (error) {
+		for (size_t i = 0; i < pages; i++)
+			if (frames[i] && !text_page_release(frames[i]))
+				kernel_halt();
+	}
+	(void)kheap_free(frames);
+	return error;
+}
+
 struct interrupt_frame *
 syscall_file_bsp(struct interrupt_frame *frame)
 {
@@ -164,6 +264,17 @@ syscall_file_bsp(struct interrupt_frame *frame)
 	struct fd_table *table;
 
 	switch (number) {
+	case SYSCALL_MAP_LIBRARY: {
+		struct fd_object *file = fd_object_acquire(current_fd_table(), frame->rdi);
+		uint64_t base = 0;
+		int error = map_library(file, frame->rsi, frame->rdx, frame->r10, &base);
+		fd_object_put(file);
+		if (error)
+			syscall_error(frame, errno_from_kernel(error));
+		else
+			frame->rax = base;
+		break;
+	}
 	case SYSCALL_FLOCK:
 		{
 			struct fd_object *object = fd_object_acquire(
