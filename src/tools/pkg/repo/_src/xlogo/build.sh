@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../../../../.." && pwd)
+dynamic_flags=$(cat "$root/src/mk/dynamic.flags")
 src="$root/src/tools/pkg/repo/_src/xlogo/upstream"
 out="$root/src/build/x11/clients/xlogo-port"
 stage="$root/src/build/pkg/xlogo-stage"
@@ -12,10 +13,10 @@ includes="-I$root/src/build/musl/sysroot/include -I$root/src/build/x11/prefix/in
 for file in Logo xlogo; do
 	$cc $cflags $includes -DPACKAGE_STRING='"xlogo 1.0.7"' -c "$src/$file.c" -o "$out/$file.o"
 done
-$cc -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-T,"$root/src/user/c_linker.ld" \
-	"$root/src/build/musl/sysroot/lib/crt1.o" "$out/Logo.o" "$out/xlogo.o" -L"$root/src/build/x11/prefix/lib" \
+$cc $dynamic_flags -no-pie \
+	"$root/src/build/musl/sysroot/lib/Scrt1.o" "$out/Logo.o" "$out/xlogo.o" -L"$root/src/build/x11/prefix/lib" \
 	-Wl,--start-group -lXaw7 -lXpm -lXmu -lXt -lSM -lICE -lXext -lX11 -lxcb -lXau \
-	"$root/src/build/x11/prefix/lib/libi18n.a" "$root/src/build/musl/sysroot/lib/libc.a" -Wl,--end-group -lgcc -o "$out/xlogo"
+	"$root/src/build/x11/prefix/lib/libi18n.a" "$root/src/build/musl/sysroot/lib/libc.so.1" -Wl,--end-group -lgcc -o "$out/xlogo"
 install -m 755 "$out/xlogo" "$stage/usr/bin/xlogo"
 install -m 644 "$src/COPYING" "$stage/usr/share/licenses/xlogo/COPYING"
 install -m 644 "$src/app-defaults/XLogo" "$stage/usr/share/X11/app-defaults/XLogo"

@@ -44,15 +44,15 @@ flock 9
 		"$root/src/tools/builders/build_x11_apps.sh" \
 		"$root/src/tools/builders/build_feh.sh" \
 		"$root/src/user/pkg/Makefile" \
-		"$root/src/user/c_linker.ld" \
+		"$root/src/mk/dynamic.flags" \
 		-type d \( -name .git -o -name __pycache__ \) -prune -o -type f ! -name '*.pyc' -print0 2>/dev/null | sort -z | xargs -0 sha256sum
 } | sha256sum | cut -d ' ' -f 1 > "$tmp"
 
 # Implementation changes in libc/zlib require relinking, not reconfiguring
 # every X11 dependency. Public headers remain part of the source fingerprint.
-sha256sum "$root/src/build/musl/sysroot/lib/libc.a" "$root/src/build/musl/sysroot/lib/crt1.o" \
+sha256sum "$root/src/build/musl/sysroot/lib/libc.so.1" "$root/src/build/musl/sysroot/lib/Scrt1.o" \
     "$root/src/build/libz/libz.a" "$root/src/build/nano/ncurses/lib/libncurses.a" \
-    "$root/src/user/c_linker.ld" > "$link_tmp"
+    "$root/src/mk/dynamic.flags" > "$link_tmp"
 
 mode=full
 if [ -f "$stamp" ] && cmp -s "$tmp" "$stamp" &&

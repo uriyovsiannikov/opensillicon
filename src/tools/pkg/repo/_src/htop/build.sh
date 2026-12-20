@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../../../../.." && pwd)
+make -C "$root" src/build/musl/sysroot/lib/libc.so.1
+dynamic_flags=$(cat "$root/src/mk/dynamic.flags")
 cc=${CC:-gcc}
 source="$root/src/tools/pkg/repo/_src/htop/upstream"
 out="$root/src/build/htop"
@@ -21,13 +23,12 @@ for file in htop.c $files; do
     esac
     object="$out/$(printf '%s' "${file%.c}" | tr / _).o"
     "$cc" -std=gnu11 -O2 -DNDEBUG -D_GNU_SOURCE -ffreestanding -fno-builtin -fno-stack-protector \
-        -fno-pie -m64 -mno-red-zone -U__linux__ -nostdinc \
+        -fPIC -m64 -mno-red-zone -U__linux__ -nostdinc \
         -Iopensillicon -I. -Iunsupported -I"$root/src/include" \
         -I"$root/src/build/musl/sysroot/include" -I"$curses/include" \
         -isystem "$("$cc" -print-file-name=include)" -c "$file" -o "$object"
     set -- "$@" "$object"
 done
-"$cc" -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-    -Wl,-T,"$root/src/user/c_linker.ld" "$libc/crt1.o" "$@" \
-    -Wl,--start-group "$curses/lib/libncurses.a" "$libc/libc.a" \
+"$cc" $dynamic_flags -pie "$libc/Scrt1.o" "$@" \
+    -Wl,--start-group "$curses/lib/libncurses.a" "$libc/libc.so.1" \
     -Wl,--end-group -lgcc -o "$out/htop"

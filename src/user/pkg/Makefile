@@ -780,12 +780,11 @@ $(BUILD_DIR)/pkg/pkg-server: src/tools/pkg/server/server.c $(PKG_COMMON) $(PKG_D
 		$(PKG_HOST_TLS_LIBS) -o $@
 
 $(BUILD_DIR)/pkg/hello-system-stage/usr/bin/hello: src/tools/pkg/repo/_src/hello/hello.c \
-		$(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
+		$(DYNAMIC_CRT) $(SHARED_LIBC)
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $(BUILD_DIR)/pkg/hello.o
-	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/pkg/hello.o $(LIBC_ARCHIVE) -o $@
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(BUILD_DIR)/pkg/hello.o $(SHARED_LIBC) -o $@
 
 src/tools/pkg/repo/_pkges/hello-1.0.0.spkg: $(BUILD_DIR)/pkg/hello-system-stage/usr/bin/hello \
 		$(BUILD_DIR)/pkg/pkg-build
@@ -836,10 +835,10 @@ $(DOOM_BUILD_DIR)/doomgeneric_opensillicon.o: \
 	$(CC) $(DOOM_CFLAGS) -c $< -o $@
 
 # The X11 client libraries come from the shared X11 build prefix.
-$(BUILD_DIR)/doom/doom: $(DOOM_OBJECTS) $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) \
+$(BUILD_DIR)/doom/doom: $(DOOM_OBJECTS) $(DYNAMIC_CRT) $(SHARED_LIBC) \
 		$(BUILD_DIR)/x11/.apps-ready
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(DOOM_OBJECTS) \
-		-Wl,--start-group $(LIBC_ARCHIVE) $(X11_DOOM_LIBS) -lgcc -Wl,--end-group -o $@
+	$(CC) $(DYNAMIC_EXEC_FLAGS) $(DYNAMIC_CRT) $(DOOM_OBJECTS) \
+		-Wl,--start-group $(SHARED_LIBC) $(X11_DOOM_LIBS) -lgcc -Wl,--end-group -o $@
 
 LIBZ_SOURCES := gzlib gzread gzclose compress uncompr adler32 crc32 deflate trees inflate inffast inftrees zutil
 LIBZ_OBJECTS := $(addprefix $(LIBZ_BUILD_DIR)/,$(addsuffix .o,$(LIBZ_SOURCES)))
@@ -848,7 +847,7 @@ $(LIBZ_BUILD_DIR):
 	mkdir -p $@
 
 $(LIBZ_BUILD_DIR)/%.o: src/tools/pkg/repo/_src/twm/deps/libz/%.c $(wildcard src/tools/pkg/repo/_src/twm/deps/libz/*.h) \
-		$(wildcard src/build/musl/sysroot/include/*.h src/build/musl/sysroot/include/sys/*.h) | $(LIBZ_BUILD_DIR)
+		$(wildcard src/build/musl/sysroot/include/*.h src/build/musl/sysroot/include/sys/*.h) src/mk/common.mk $(LIBC_ARCHIVE) | $(LIBZ_BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -DDYNAMIC_CRC_TABLE -DNO_GZCOMPRESS -DZ_HAVE_UNISTD_H \
 		-Isrc/tools/pkg/repo/_src/twm/deps/libz -c $< -o $@
 
@@ -962,7 +961,7 @@ TINYX_CFLAGS := -std=gnu11 -O2 -ffreestanding -fno-builtin \
 	-msse2 -mfpmath=sse -Wno-unused-parameter
 TINYX_FONT_LIBS := -Wl,--start-group $(abspath $(LIBXFONT_ARCHIVE)) \
 	$(abspath $(LIBFONTENC_ARCHIVE)) $(abspath $(LIBZ_ARCHIVE)) \
-	$(abspath $(LIBC_ARCHIVE)) -Wl,--end-group
+	$(abspath $(SHARED_LIBC)) -Wl,--end-group
 TINYX_SOURCES := $(shell find src/tools/pkg/repo/_src/twm/tinyx -type f ! -path '*/.git/*' -print)
 
 # Configure only when sources or the build configuration change. Runtime
@@ -970,9 +969,9 @@ TINYX_SOURCES := $(shell find src/tools/pkg/repo/_src/twm/tinyx -type f ! -path 
 TINYX_CONFIG_STAMP := $(TINYX_BUILD_DIR)/.opensillicon-configured
 $(TINYX_CONFIG_STAMP): $(TINYX_SOURCES) src/user/pkg/Makefile src/mk/common.mk \
         $(wildcard src/build/musl/sysroot/include/*.h src/build/musl/sysroot/include/sys/*.h) \
-        $(wildcard src/include/abi/*.h) src/user/c_linker.ld \
+        $(wildcard src/include/abi/*.h) \
 		$(XORGPROTO_INSTALL_STAMP) | $(LIBXFONT_ARCHIVE) \
-        $(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o
+        $(SHARED_LIBC) $(DYNAMIC_CRT)
 	mkdir -p $(TINYX_SOURCE_DIR) $(TINYX_BUILD_DIR)
 	tar --exclude=.git -cf - -C src/tools/pkg/repo/_src/twm/tinyx . | tar -xf - -C $(TINYX_SOURCE_DIR)
 	find $(TINYX_SOURCE_DIR) -name Makefile.am -exec touch {} +
@@ -980,10 +979,8 @@ $(TINYX_CONFIG_STAMP): $(TINYX_SOURCES) src/user/pkg/Makefile src/mk/common.mk \
 	cd $(TINYX_SOURCE_DIR) && autoreconf -fi
 	cd $(TINYX_BUILD_DIR) && \
 		OPEN_SILLICON_LIBS='$(TINYX_FONT_LIBS)' \
-		OPEN_SILLICON_CRT0='$(abspath $(LIBC_BUILD_DIR)/crt1.o)' \
-		OPEN_SILLICON_LDFLAGS='-nostdlib -static -no-pie \
-			-Wl,--build-id=none -Wl,-z,noexecstack \
-			-Wl,-T,$(abspath src/user/c_linker.ld)' \
+		OPEN_SILLICON_CRT0='$(abspath $(DYNAMIC_CRT))' \
+		OPEN_SILLICON_LDFLAGS='$(DYNAMIC_EXEC_FLAGS)' \
 		CPPFLAGS='$(TINYX_CPPFLAGS)' CFLAGS='$(TINYX_CFLAGS)' \
 		PKG_CONFIG_PATH='$(abspath $(LIBXFONT_BUILD_DIR)):$(abspath $(LIBFONTENC_PKGCONFIG)):$(abspath $(X11_PREFIX)/share/pkgconfig)'$${PKG_CONFIG_PATH:+:"$$PKG_CONFIG_PATH"} \
 		ac_cv_func_readlink=no \
@@ -994,8 +991,8 @@ $(TINYX_CONFIG_STAMP): $(TINYX_SOURCES) src/user/pkg/Makefile src/mk/common.mk \
 		--with-default-font-path=built-ins,/usr/share/fonts/misc
 	touch $@
 
-$(TINYX_BINARY): $(TINYX_CONFIG_STAMP) $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
-        $(LIBFONTENC_ARCHIVE) $(LIBXFONT_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o
+$(TINYX_BINARY): $(TINYX_CONFIG_STAMP) $(SHARED_LIBC) $(LIBZ_ARCHIVE) \
+        $(LIBFONTENC_ARCHIVE) $(LIBXFONT_ARCHIVE) $(DYNAMIC_CRT)
 	$(MAKE) -C $(TINYX_BUILD_DIR)
 	test -x "$@"
 
@@ -1005,10 +1002,9 @@ $(BUILD_DIR)/startx.o: src/tools/pkg/repo/_src/twm/startx/startx.c \
 		src/include/abi/ioctl.h $(LIBC_ARCHIVE) | $(BUILD_DIR)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/startx.elf: $(BUILD_DIR)/startx.o $(LIBC_BUILD_DIR)/crt1.o $(LIBC_ARCHIVE) src/user/c_linker.ld
-	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
-		$(BUILD_DIR)/startx.o $(LIBC_ARCHIVE) -o $@
+$(BUILD_DIR)/startx.elf: $(BUILD_DIR)/startx.o $(DYNAMIC_CRT) $(SHARED_LIBC)
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(BUILD_DIR)/startx.o $(SHARED_LIBC) -o $@
 
 .PHONY: $(BUILD_DIR)/x11/.apps-ready
 $(BUILD_DIR)/x11/.apps-ready: $(TINYX_BINARY) $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
@@ -1016,7 +1012,7 @@ $(BUILD_DIR)/x11/.apps-ready: $(TINYX_BINARY) $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
 	sh src/tools/builders/build_x11_if_needed.sh
 
 .PHONY: $(BUILD_DIR)/netsurf/.ready
-$(BUILD_DIR)/netsurf/.ready: $(BUILD_DIR)/x11/.apps-ready $(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o
+$(BUILD_DIR)/netsurf/.ready: $(BUILD_DIR)/x11/.apps-ready $(SHARED_LIBC) $(DYNAMIC_CRT)
 	sh src/tools/builders/build_netsurf.sh
 
 # Desktop applications are built on demand as packages. The root image does
@@ -1078,13 +1074,12 @@ $(BUILD_DIR)/x11/clients/xclock: private CLIENT_FLAGS := -DNO_I18N -DHAVE_GETPID
 $(BUILD_DIR)/x11/clients/xclock: $(wildcard $(X11_CLIENT_SOURCE)/xclock/*.[ch] $(X11_CLIENT_SOURCE)/xclock/*.bit)
 
 $(addprefix $(BUILD_DIR)/x11/clients/,xeyes xclock): $(BUILD_DIR)/x11/.apps-ready \
-		$(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld src/user/pkg/Makefile
+		$(SHARED_LIBC) $(DYNAMIC_CRT) src/user/pkg/Makefile
 	mkdir -p $(@D)
 	$(CC) $(X11_CLIENT_CFLAGS) $(CLIENT_FLAGS) $(filter %.c,$^) \
-		-nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o -L$(X11_CLIENT_PREFIX)/lib \
+		$(DYNAMIC_EXEC_FLAGS) $(DYNAMIC_CRT) -L$(X11_CLIENT_PREFIX)/lib \
 		-Wl,--start-group $(CLIENT_LIBS) $(X11_CLIENT_LIBS) $(X11_CLIENT_PREFIX)/lib/libi18n.a \
-		$(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+		$(SHARED_LIBC) -Wl,--end-group -lgcc -o $@
 
 define X11_CLIENT_PACKAGE
 src/tools/pkg/repo/_pkges/$(1)-$(2).spkg: $(BUILD_DIR)/x11/clients/$(1) \
@@ -1111,7 +1106,7 @@ NANO_NCURSES_COPYING := $(BUILD_DIR)/nano/deps/ncurses-6.5/COPYING
 NANO_SOURCES := $(shell find $(NANO_DIR)/upstream/src -type f ! -path '*/.git/*'; find $(NANO_DIR)/upstream -maxdepth 1 -type f ! -path '*/.git/*')
 
 $(BUILD_DIR)/nano/nano: $(NANO_SOURCES) $(NANO_DIR)/build.sh $(NCURSES_ARCHIVE) \
-		$(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
+		$(SHARED_LIBC) $(DYNAMIC_CRT)
 	sh $(NANO_DIR)/build.sh
 
 src/tools/pkg/repo/_pkges/nano-9.3.1.spkg: $(BUILD_DIR)/nano/nano \
@@ -1132,8 +1127,8 @@ HTOP_SOURCES := $(wildcard $(HTOP_DIR)/upstream/*.[ch] \
 	$(HTOP_DIR)/upstream/opensillicon/*.[ch]) $(HTOP_DIR)/upstream/Makefile.am
 
 $(BUILD_DIR)/htop/htop: $(HTOP_SOURCES) $(HTOP_DIR)/build.sh $(NCURSES_ARCHIVE) \
-		$(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o \
-		src/include/abi/process_info.h src/include/abi/syscall.h src/user/c_linker.ld
+		$(SHARED_LIBC) $(DYNAMIC_CRT) \
+		src/include/abi/process_info.h src/include/abi/syscall.h
 	sh $(HTOP_DIR)/build.sh
 
 src/tools/pkg/repo/_pkges/htop-3.5.3.1.spkg: $(BUILD_DIR)/htop/htop \
@@ -1168,11 +1163,10 @@ $(QUAKE_BUILD)/%.o: $(QUAKE_DIR)/opensillicon/%.c $(QUAKE_HEADERS) src/user/pkg/
 $(QUAKE_BUILD)/vid_x11.o: | $(BUILD_DIR)/x11/.apps-ready
 
 $(QUAKE_BUILD)/quake: $(QUAKE_OBJECTS) $(BUILD_DIR)/x11/.apps-ready \
-		$(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
-	$(CC) -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o $(QUAKE_OBJECTS) \
+		$(SHARED_LIBC) $(DYNAMIC_CRT)
+	$(CC) $(DYNAMIC_EXEC_FLAGS) $(DYNAMIC_CRT) $(QUAKE_OBJECTS) \
 		-Wl,--start-group $(X11_DOOM_LIBS) $(X11_PREFIX)/lib/libi18n.a \
-		$(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
+		$(SHARED_LIBC) -Wl,--end-group -lgcc -o $@
 
 src/tools/pkg/repo/_pkges/quake-1.09.spkg: $(QUAKE_BUILD)/quake $(QUAKE_DIR)/COPYING \
 		$(QUAKE_DIR)/README.md $(BUILD_DIR)/pkg/pkg-build
@@ -1204,10 +1198,10 @@ $(MINIJVM_OSMESA): $(MINIJVM_MESA_ARCHIVE) $(MINIJVM_DIR)/opensillicon/build-mes
 	+sh $(MINIJVM_DIR)/opensillicon/build-mesa.sh $(abspath $<) $(abspath $(dir $<)) \
 		$(abspath src/build/musl/sysroot/include) "$(CC)" "$(HOST_CC)"
 
-$(MINIJVM_BUILD)/java: $(MINIJVM_SOURCES) $(LIBC_ARCHIVE) $(BUILD_DIR)/x11/.apps-ready \
-		$(MINIJVM_OSMESA) $(BUILD_DIR)/mbedtls/libmbedcrypto.a $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
+$(MINIJVM_BUILD)/java: $(MINIJVM_SOURCES) $(SHARED_LIBC) $(BUILD_DIR)/x11/.apps-ready \
+		$(MINIJVM_OSMESA) $(BUILD_DIR)/mbedtls/libmbedcrypto.a $(DYNAMIC_CRT)
 	sh $(MINIJVM_DIR)/opensillicon/build.sh $(MINIJVM_DIR) $(MINIJVM_BUILD) \
-		$(CC) $(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o $(X11_PREFIX) $(MINIJVM_MESA) \
+		$(CC) $(SHARED_LIBC) $(DYNAMIC_CRT) $(X11_PREFIX) $(MINIJVM_MESA) \
 		$(MINIJVM_OSMESA) $(X11_DOOM_LIBS) $(X11_PREFIX)/lib/libi18n.a \
 		$(X11_PREFIX)/lib/libpng16.a $(LIBZ_ARCHIVE) $(BUILD_DIR)/mbedtls/libmbedcrypto.a
 
@@ -1241,10 +1235,10 @@ MINECRAFT_SUPPORT_JARS := \
 	src/build/minecraft-package-input/jinput-2.0.5.jar \
 	src/build/minecraft-package-input/jutils-1.0.0.jar
 
-$(MINECRAFT_BUILD)/minecraft: $(MINECRAFT_DIR)/minecraft.c $(LIBC_ARCHIVE) $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
+$(MINECRAFT_BUILD)/minecraft: $(MINECRAFT_DIR)/minecraft.c $(SHARED_LIBC) $(DYNAMIC_CRT)
 	mkdir -p $(@D)
 	$(CC) $(LIBC_CFLAGS) -c $< -o $(MINECRAFT_BUILD)/minecraft.o
-	$(CC) $(USER_C_LDFLAGS) $(LIBC_BUILD_DIR)/crt1.o $(MINECRAFT_BUILD)/minecraft.o $(LIBC_ARCHIVE) -lgcc -o $@
+	$(CC) $(DYNAMIC_FLAGS) $(DYNAMIC_CRT) $(MINECRAFT_BUILD)/minecraft.o $(SHARED_LIBC) -lgcc -o $@
 
 $(MINECRAFT_BUILD)/compat.jar: $(MINECRAFT_DIR)/compat/ahy.java $(MINECRAFT_CLIENT_JAR)
 	mkdir -p $(MINECRAFT_BUILD)/compat
@@ -1278,13 +1272,12 @@ TCC_CFLAGS := -std=gnu11 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
 	-isystem $(shell $(CC) -print-file-name=include)
 
 $(TCC_BUILD)/tcc: $(wildcard $(TCC_SOURCE)/*.[ch] $(TCC_SOURCE)/*.def) \
-		$(TCC_PORT)/config.h $(TCC_HEADERS) $(LIBC_ARCHIVE) \
-		$(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld src/user/pkg/Makefile
+		$(TCC_PORT)/config.h $(TCC_HEADERS) $(SHARED_LIBC) \
+		$(DYNAMIC_CRT) src/user/pkg/Makefile
 	mkdir -p $(@D)
-	$(CC) $(TCC_CFLAGS) -I$(TCC_PORT) \
-		-nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
-		-Wl,-T,src/user/c_linker.ld $(LIBC_BUILD_DIR)/crt1.o \
-		$(TCC_SOURCE)/tcc.c $(LIBC_ARCHIVE) -lgcc -o $@
+	$(CC) $(TCC_CFLAGS) -fPIC -I$(TCC_PORT) \
+		$(DYNAMIC_FLAGS) $(DYNAMIC_CRT) \
+		$(TCC_SOURCE)/tcc.c $(SHARED_LIBC) -lgcc -o $@
 
 $(TCC_BUILD)/%.o: $(TCC_SOURCE)/lib/%.c src/user/pkg/Makefile
 	mkdir -p $(@D)
@@ -1349,8 +1342,8 @@ XMMS_SOURCES := $(shell find $(XMMS_DIR) -type f)
 # The release includes these manuals. Avoid make's implicit makeinfo rule.
 $(filter %.info,$(XMMS_SOURCES)): ;
 
-$(XMMS_BUILD)/xmms: $(XMMS_SOURCES) $(LIBC_ARCHIVE) $(LIBZ_ARCHIVE) \
-		$(BUILD_DIR)/x11/.apps-ready $(LIBC_BUILD_DIR)/crt1.o src/user/c_linker.ld
+$(XMMS_BUILD)/xmms: $(XMMS_SOURCES) $(SHARED_LIBC) $(LIBZ_ARCHIVE) \
+		$(BUILD_DIR)/x11/.apps-ready $(DYNAMIC_CRT)
 	python3 $(XMMS_DIR)/opensillicon/build.py
 
 $(XMMS_BUILD)/sources.tar.gz: $(XMMS_SOURCES)

@@ -40,7 +40,7 @@ if grep -q 'GetClockTime(t) clock_gettime(CLOCK_REALTIME, t)' "$clock_header"; t
 	sed -i 's/GetClockTime(t) clock_gettime(CLOCK_REALTIME, t)/GetClockTime(t) clock_gettime(CLOCK_MONOTONIC, t)/' "$clock_header"
 fi
 build_triplet=$(sh "$src/config.guess")
-cflags='-O2 -std=gnu11 -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -m64 -mno-red-zone'
+cflags='-O2 -std=gnu11 -ffreestanding -fno-builtin -fno-stack-protector -fPIC -m64 -mno-red-zone'
 cppflags="-nostdinc -I$root/src/build/musl/sysroot/include -isystem $($cc -print-file-name=include)"
 # Configure flags and libc ABI changes require a clean dependency rebuild.
 build_key=$( { printf '%s\n' "$cc" "$cflags" "$cppflags"; sha256sum "$0" "$root/src/build/musl/sysroot/lib/libc.a"; } | sha256sum)

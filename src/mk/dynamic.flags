@@ -1,0 +1,1 @@
+-nostdlib -Wl,--dynamic-linker=/libexec/ld-opensillicon.so.1,--no-as-needed,--hash-style=both,-z,now,-z,noexecstack,--build-id=none

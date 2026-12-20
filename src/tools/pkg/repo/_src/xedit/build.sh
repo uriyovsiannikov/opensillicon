@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../../../../../.." && pwd)
+dynamic_flags=$(cat "$root/src/mk/dynamic.flags")
 src="$root/src/tools/pkg/repo/_src/xedit/upstream"
 out="$root/src/build/x11/clients/xedit-port"
 stage="$root/src/build/pkg/xedit-stage"
@@ -32,10 +33,10 @@ for object in commands hash hook ispell lisp options tags util xedit; do set -- 
 for object in bytecode core debugger format hash helper io lisp math package pathname read regex require stream string struct time write xedit; do set -- "$@" "$out/lisp-$object.o"; done
 for object in mp mpi mpr; do set -- "$@" "$out/mp-$object.o"; done
 for object in re rec reo; do set -- "$@" "$out/re-$object.o"; done
-$cc -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack -Wl,-T,"$root/src/user/c_linker.ld" \
-	"$root/src/build/musl/sysroot/lib/crt1.o" "$@" -L"$root/src/build/x11/prefix/lib" \
+$cc $dynamic_flags -no-pie \
+	"$root/src/build/musl/sysroot/lib/Scrt1.o" "$@" -L"$root/src/build/x11/prefix/lib" \
 	-Wl,--start-group -lXaw7 -lXpm -lXmu -lXt -lSM -lICE -lXext -lX11 -lxcb -lXau \
-	"$root/src/build/x11/prefix/lib/libi18n.a" "$root/src/build/musl/sysroot/lib/libc.a" -Wl,--end-group -lgcc -o "$out/xedit"
+	"$root/src/build/x11/prefix/lib/libi18n.a" "$root/src/build/musl/sysroot/lib/libc.so.1" -Wl,--end-group -lgcc -o "$out/xedit"
 install -m 755 "$out/xedit" "$stage/usr/bin/xedit"
 install -m 644 "$src/COPYING" "$stage/usr/share/licenses/xedit/COPYING"
 install -m 644 "$src/app-defaults/Xedit" "$src/app-defaults/Xedit-color" "$stage/usr/share/X11/app-defaults/"

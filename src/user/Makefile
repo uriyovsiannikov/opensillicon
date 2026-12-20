@@ -1,7 +1,9 @@
 RTLD := $(BUILD_DIR)/ld-opensillicon.so.1
 SHARED_LIBC := $(LIBC_BUILD_DIR)/libc.so.1
 DYNAMIC_CRT := $(LIBC_BUILD_DIR)/Scrt1.o
-DYNAMIC_FLAGS := -nostdlib -pie -Wl,--dynamic-linker=/libexec/ld-opensillicon.so.1,--hash-style=both,-z,now,-z,noexecstack,--build-id=none
+# Legacy archives containing absolute relocations need dynamic ET_EXEC.
+DYNAMIC_EXEC_FLAGS := $(shell cat src/mk/dynamic.flags) -no-pie
+DYNAMIC_FLAGS := $(shell cat src/mk/dynamic.flags) -pie
 
 $(DYNAMIC_CRT): $(LIBC_ARCHIVE)
 	@test -f $@
@@ -12,7 +14,7 @@ $(RTLD): src/user/rtld/start.S src/user/rtld/rtld.c src/user/thirdparty/musl/ope
 		$(filter %.c %.S %.s,$^) -o $@
 	@if readelf -r $@ | grep -q R_X86; then echo "rtld requires self relocation"; exit 1; fi
 
-$(SHARED_LIBC): src/user/rtld/libc.c $(LIBC_ARCHIVE) src/user/Makefile
+$(SHARED_LIBC): src/user/rtld/libc.c src/mk/dynamic.flags $(LIBC_ARCHIVE) src/user/Makefile
 	$(CC) $(LIBC_CFLAGS) -fPIC -nostdlib -shared -Wl,-Bsymbolic-functions,--hash-style=both,-soname,libc.so.1,-z,defs \
 		$< -Wl,--whole-archive $(LIBC_ARCHIVE) -Wl,--no-whole-archive -lgcc -o $@
 

@@ -27,7 +27,7 @@ done
     -Isrc/user/thirdparty/mbedtls/include -Isrc/user/thirdparty/mbedtls/opensillicon \
     -DMBEDTLS_CONFIG_FILE='"opensillicon_mbedtls_config.h"' \
     -Isrc/tools/pkg/repo/_src/twm/deps/libz -DOPEN_SILLICON -DMINIZ_NO_TIME \
-    -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack \
+    $(cat src/mk/dynamic.flags) -no-pie \
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free \
-    -Wl,-T,src/user/c_linker.ld "$crt" -Wl,--start-group "$@" "$libc" \
+    "$crt" -Wl,--start-group "$@" "$libc" \
     -Wl,--end-group -lgcc -o "$build/java"

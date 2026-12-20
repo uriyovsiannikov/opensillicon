@@ -18,7 +18,7 @@ trap 'rm -f "$temporary"' EXIT HUP INT TERM
         "$root/src/tools/pkg/repo/_src/twm/deps/freetype" \
         "$root/src/build/musl/sysroot/include" -type f ! -name '*.md' ! -name '*.pyc' -print0 | sort -z | xargs -0 sha256sum
     sha256sum "$0" "$root/src/tools/builders/build_mbedtls.sh" \
-        "$root/src/build/musl/sysroot/lib/libc.a" "$root/src/build/musl/sysroot/lib/crt1.o" \
+        "$root/src/build/musl/sysroot/lib/libc.so.1" "$root/src/build/musl/sysroot/lib/Scrt1.o" \
         "$root/src/build/libz/libz.a" "$x/lib/libxcb.a" "$x/lib/libXau.a" \
         "$x/lib/libpng.a" "$x/lib/libjpeg.a"
     "$cc" --version
@@ -123,9 +123,9 @@ for argument do
         -c|-E|-S|-M|-MM|--version|-dumpmachine|-dumpversion|-dumpfullversion|-print-file-name=*) exec "$cc" "\$@" ;;
     esac
 done
-exec "$cc" "\$@" -nostdlib -static -no-pie -Wl,--build-id=none \\
-    -Wl,-T,$root/src/user/c_linker.ld "$root/src/build/musl/sysroot/lib/crt1.o" \\
-    "$root/src/build/musl/sysroot/lib/libc.a" -lgcc
+exec "$cc" "\$@" $(cat "$root/src/mk/dynamic.flags") -no-pie -Wl,--build-id=none \\
+    "$root/src/build/musl/sysroot/lib/Scrt1.o" \\
+    "$root/src/build/musl/sysroot/lib/libc.so.1" -lgcc
 WRAPPER
 chmod +x "$b/native-cc"
 build_component "LIB curl configure" cmake -S "$s/deps/curl" -B "$b/curl" \
@@ -166,7 +166,7 @@ build_component "LIB browser FreeType configure" cmake \
     -DFT_DISABLE_PNG=ON -DFT_DISABLE_HARFBUZZ=ON -DFT_DISABLE_BROTLI=ON
 build_component "LIB browser FreeType" cmake --build "$b/freetype" -j8
 build_component "LIB browser FreeType install" cmake --install "$b/freetype"
-build_component "LIB native runtime" make -C "$root" -j8 src/build/musl/sysroot/lib/libc.a
+build_component "LIB native runtime" make -C "$root" -j8 src/build/musl/sysroot/lib/libc.so.1
 # Supply native implementations for libraries requested by upstream makefiles.
 ar rcs "$p/lib/libm.a"
 ar rcs "$p/lib/libiconv.a"
@@ -174,7 +174,7 @@ ar rcs "$p/lib/libiconv.a"
 if [ ! -f "$b/source/netsurf/Makefile" ]; then cp -a "$s/netsurf" "$b/source/"; fi
 cp "$s/opensillicon/Makefile.config" "$b/source/netsurf/Makefile.config"
 # Hold native libraries in a group: their dependency graph contains cycles.
-link="-flto -Os -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--gc-sections -Wl,-T,$s/opensillicon/linker.ld -Wl,--wrap=main $root/src/build/musl/sysroot/lib/crt1.o $b/runtime.o -L$p/lib -L$x/lib -L$root/src/build/libz -L$tls -Wl,--whole-archive $p/lib/libnsfb.a -Wl,--no-whole-archive -Wl,--start-group $root/src/build/musl/sysroot/lib/libc.a -lcss -ldom -lhubbub -lparserutils -lwapcaplet -lnsutils -lnspsl -lutf8proc -lnsbmp -lnsgif -lsvgtiny -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lexpat -lxcb-shm -lxcb-image -lxcb-icccm -lxcb-keysyms -lxcb-util -lxcb -lXau -lfreetype -lpng -ljpeg -lz -liconv -lgcc -Wl,--end-group"
+link="-flto -Os $(cat "$root/src/mk/dynamic.flags") -no-pie -Wl,--gc-sections -Wl,--wrap=main $root/src/build/musl/sysroot/lib/Scrt1.o $b/runtime.o -L$p/lib -L$x/lib -L$root/src/build/libz -L$tls -Wl,--whole-archive $p/lib/libnsfb.a -Wl,--no-whole-archive -Wl,--start-group $root/src/build/musl/sysroot/lib/libc.so.1 -lcss -ldom -lhubbub -lparserutils -lwapcaplet -lnsutils -lnspsl -lutf8proc -lnsbmp -lnsgif -lsvgtiny -lcurl -lmbedtls -lmbedx509 -lmbedcrypto -lexpat -lxcb-shm -lxcb-image -lxcb-icccm -lxcb-keysyms -lxcb-util -lxcb -lXau -lfreetype -lpng -ljpeg -lz -liconv -lgcc -Wl,--end-group"
 CFLAGS="$f" \
     build_component "PKG NetSurf XCB" make -j8 -C "$b/source/netsurf" \
     TARGET=framebuffer HOST=OpenSillicon CC="$cc" CXX="${CXX:-g++}" CCACHE= \

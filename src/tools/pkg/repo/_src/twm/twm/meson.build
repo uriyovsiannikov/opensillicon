@@ -22,10 +22,9 @@ add_project_arguments(
     language: 'c',
 )
 add_project_link_arguments(
-    '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
-    '-Wl,-z,noexecstack', '-Wl,-T,' + os_root / 'src/user/c_linker.ld',
-    os_root / 'src/build/musl/sysroot/lib/crt1.o',
-    os_root / 'src/build/musl/sysroot/lib/libc.a',
+    import('fs').read(os_root / 'src/mk/dynamic.flags').strip().split(), '-no-pie',
+    os_root / 'src/build/musl/sysroot/lib/Scrt1.o',
+    os_root / 'src/build/musl/sysroot/lib/libc.so.1',
     x11_prefix / 'lib/libi18n.a',
     language: 'c',
 )
