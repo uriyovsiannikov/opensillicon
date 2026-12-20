@@ -123,6 +123,7 @@ read_copy(struct block_device *disk, uint64_t lba, struct gpt_table *table)
 				goto out;
 		}
 		struct gpt_partition *p = &table->partitions[table->count++];
+		p->attributes = le64(e + 48);
 		p->first = start;
 		p->last = end;
 		p->number = i + 1;
@@ -236,6 +237,7 @@ gpt_rescan(struct block_device *disk)
 		if (error)
 			break;
 		parts[i]->destroy = partition_destroy;
+		parts[i]->gpt_installable = !table->degraded && !p->attributes;
 		memcpy(parts[i]->partition_uuid, p->uuid, 16);
 		memcpy(parts[i]->partition_type, p->type, 16);
 	}

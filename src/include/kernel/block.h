@@ -28,6 +28,8 @@ struct block_device {
 	bool registered;
 	/* Raw device writes must not bypass a mounted filesystem. */
 	bool mounted;
+	/* Auto-format candidates must come from matching GPT copies. */
+	bool gpt_installable;
 	struct block_device *parent;
 	uint64_t first_sector;
 	uint32_t partition_number;

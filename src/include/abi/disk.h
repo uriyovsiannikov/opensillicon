@@ -13,6 +13,8 @@
 #define OS_DISK_PARTITION 1U
 #define OS_DISK_MOUNTED 2U
 #define OS_DISK_RAW_WRITE_ALLOWED 4U
+/* Both GPT copies agree and this partition has no special attributes. */
+#define OS_DISK_GPT_INSTALLABLE 8U
 struct os_disk_partinfo {
 	uint64_t media_bytes, first_sector;
 	uint32_t partition_number, flags;

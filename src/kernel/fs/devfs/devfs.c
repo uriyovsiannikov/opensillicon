@@ -120,6 +120,8 @@ devfs_disk_ioctl(struct vnode *vnode, uint64_t request, void *argument)
 		info->partition_number = disk->partition_number;
 		if (disk->parent) {
 			info->flags |= OS_DISK_PARTITION;
+			if (disk->gpt_installable)
+				info->flags |= OS_DISK_GPT_INSTALLABLE;
 			memcpy(info->parent, disk->parent->name,
 			    strlen(disk->parent->name) + 1);
 		}

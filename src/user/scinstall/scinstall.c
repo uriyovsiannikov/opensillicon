@@ -357,9 +357,10 @@ main(int argc, char **argv)
 		error = -errno;
 	if (!error && dual) {
 		stage = "prepared partition selection";
-		error = dual_find(path, &targets);
+		error = ioctl(d.fd, DIOCREREADGPT) ? -errno : dual_find(path, &targets);
 		if (error) {
 			note("Need one unused ESP and one unused SilliconFS partition.\n");
+			note("Check both GPT copies and target attributes.\n");
 			note("No GPT or filesystem writes.\n");
 			goto failed;
 		}
@@ -481,6 +482,10 @@ main(int argc, char **argv)
 		error = -EAGAIN;
 	if (error)
 		goto failed;
+	if (dual && ioctl(d.fd, DIOCREREADGPT) != 0) {
+		error = -errno;
+		goto failed;
+	}
 	storage_close(&d);
 	if (dual) {
 		stage = "rechecking prepared partitions";

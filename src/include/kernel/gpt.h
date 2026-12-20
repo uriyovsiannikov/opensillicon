@@ -3,7 +3,7 @@
 #include "kernel/block.h"
 #define GPT_ENTRY_MAX 128U
 struct gpt_partition {
-	uint64_t first, last;
+	uint64_t first, last, attributes;
 	uint32_t number;
 	uint8_t type[16], uuid[16];
 };

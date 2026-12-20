@@ -46,7 +46,8 @@ inspect(struct storage_device *part, const char *parent, unsigned number,
 		return 0;
 	if (slot == &targets->esp)
 		esp_discover(&part->io, info.uuid, &targets->menu);
-	if ((info.flags & OS_DISK_MOUNTED) || !(info.flags & OS_DISK_RAW_WRITE_ALLOWED))
+	if (!(info.flags & OS_DISK_GPT_INSTALLABLE) ||
+	    (info.flags & OS_DISK_MOUNTED) || !(info.flags & OS_DISK_RAW_WRITE_ALLOWED))
 		return 0;
 	int error = check_header(&part->io);
 	if (error == -EEXIST)
