@@ -121,14 +121,37 @@ priority(const char *path)
 	return !strcasecmp(file, "bootx64.efi");
 }
 
+static uint32_t
+next_cluster(struct fat *fs, uint32_t cluster)
+{
+	unsigned per = fs->io->sector / 4;
+	if (!read_sector(fs, fs->start + cluster / per))
+		return 0;
+	return le32(fs->sector + (cluster % per) * 4) & 0x0fffffff;
+}
+
 static void
 add(struct fat *fs, const char *path, uint32_t cluster, uint32_t size)
 {
 	if (!esp_valid_path(path) || size < 512 || !read_sector(fs, first(fs, cluster)))
 		return;
-	const uint8_t *b = fs->sector;
+	/* Section tables often extend past the first logical sector. */
+	uint8_t b[4096];
+	unsigned limit = size < sizeof(b) ? size : sizeof(b);
+	if (memcmp(fs->sector, "MZ", 2))
+		return;
+	for (unsigned off = 0, sector = 0; off < limit; off += fs->io->sector) {
+		if (sector == fs->spc) {
+			cluster = next_cluster(fs, cluster);
+			sector = 0;
+		}
+		if (off && (!valid(fs, cluster) || !read_sector(fs, first(fs, cluster) + sector)))
+			return;
+		memcpy(b + off, fs->sector, fs->io->sector);
+		sector++;
+	}
 	uint32_t pe = le32(b + 60);
-	if (memcmp(b, "MZ", 2) || pe > 512 - 96 || memcmp(b + pe, "PE\0\0", 4) ||
+	if (pe > limit - 96 || memcmp(b + pe, "PE\0\0", 4) ||
 	    le16(b + pe + 4) != 0x8664 || le16(b + pe + 24) != 0x20b ||
 	    le16(b + pe + 92) != 10)
 		return;
@@ -136,7 +159,7 @@ add(struct fat *fs, const char *path, uint32_t cluster, uint32_t size)
 	/* A UKI can live in an arbitrary vendor directory. */
 	unsigned sections = le16(b + pe + 6);
 	unsigned offset = pe + 24 + le16(b + pe + 20);
-	for (unsigned i = 0; i < sections && offset + 40 <= fs->io->sector; i++, offset += 40)
+	for (unsigned i = 0; i < sections && offset + 40 <= limit; i++, offset += 40)
 		if (!memcmp(b + offset, ".linux\0\0", 8))
 			rank = 4;
 	if (!rank)
@@ -222,10 +245,8 @@ scan(struct fat *fs, uint32_t cluster, char *path, unsigned depth)
 					return;
 			}
 		}
-		unsigned per = fs->io->sector / 4;
-		if (!read_sector(fs, fs->start + cluster / per))
-			return;
-		cluster = le32(fs->sector + (cluster % per) * 4) & 0x0fffffff;
+		cluster = next_cluster(fs, cluster);
+
 	}
 }
 
