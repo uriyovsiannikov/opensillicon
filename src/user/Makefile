@@ -252,3 +252,5 @@ $(BUILD_DIR)/scinstall/scinstall.elf: $(SCINSTALL_OBJECTS) \
 		-Wl,--start-group $(NCURSES_ARCHIVE) $(LIBC_ARCHIVE) -Wl,--end-group -lgcc -o $@
 
 $(addprefix $(BUILD_DIR)/coreutils/,$(addsuffix .o,mount umount sync)): $(LIBC_ARCHIVE) src/mk/common.mk
+
+include src/user/rtld/check.mk
