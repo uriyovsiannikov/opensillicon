@@ -5,6 +5,21 @@
 #include "boot.h"
 #include "test_memory.h"
 
+static volatile uint32_t *stop_control;
+static uint64_t stop_time;
+static uint64_t stop_ack_after;
+
+uint64_t
+timer_monotonic_ns(void)
+{
+	stop_time += 1000000;
+	if (stop_control && stop_time >= stop_ack_after) {
+		assert(*stop_control & (1U << 29));
+		*stop_control |= 1U << 28;
+	}
+	return stop_time;
+}
+
 static uint64_t
 read64(const uint8_t *p)
 {
@@ -57,9 +72,19 @@ test_context(const struct iwl_stage *stage)
 		struct dma_buffer_info info;
 		assert(!dma_buffer_query(boot.buffers[i], &info));
 	}
-	/* Simulate a stopped controller. No hardware accesses this test arena. */
-	bar[0] = 0;
-	assert(iwl_boot_reclaim_stopped(&boot) && !boot.owned);
+	assert(!iwl_boot_stop(&boot, bar, 0x24) && boot.owned == 6);
+	bar[0x24 / 4] = UINT32_MAX;
+	assert(!iwl_boot_stop(&boot, bar, sizeof(bar)) && boot.owned == 6);
+	bar[0x24 / 4] = 0x100;
+	assert(!iwl_boot_stop(&boot, bar, sizeof(bar)) && boot.owned == 6);
+	assert(bar[0x24 / 4] == ((1U << 29) | 0x100));
+	assert(!iwl_queues_release(&queues));
+
+	stop_control = &bar[0x24 / 4];
+	stop_ack_after = stop_time + 4000000;
+	assert(iwl_boot_stop(&boot, bar, sizeof(bar)) && !boot.owned);
+	assert(stop_time >= stop_ack_after + 10000000);
+	stop_control = NULL;
 	assert(iwl_context_release(&ctx) && iwl_queues_release(&queues));
 	assert(live == 4);
 }

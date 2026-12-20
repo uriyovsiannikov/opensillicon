@@ -13,8 +13,8 @@ struct iwl_boot {
 bool iwl_boot_kick(struct iwl_boot *boot, volatile uint32_t *bar, size_t bytes,
     const struct iwl_stage *stage, const struct iwl_queues *queues,
     const struct iwl_context *ctx);
-/* Caller must independently confirm hardware quiescence. Neither a timeout
- * nor ALIVE indicates that the device has stopped accessing these buffers. */
-bool iwl_boot_reclaim_stopped(struct iwl_boot *boot);
+/* BZ transport only. Requires exclusive access to a writable BAR0.
+ * On failure retain the boot object and its remaining device-owned buffers. */
+bool iwl_boot_stop(struct iwl_boot *boot, volatile uint32_t *bar, size_t bytes);
 
 #endif
