@@ -1,6 +1,6 @@
 # ET_REL modules use the kernel code model and the explicitly exported API.
 MODULE_CFLAGS := $(KERNEL_CFLAGS) -g0 -fno-asynchronous-unwind-tables -fno-unwind-tables
-MODULE_OBJECTS := $(addprefix $(BUILD_DIR)/modules/,e1000.ko i219probe.ko i219.ko)
+MODULE_OBJECTS := $(addprefix $(BUILD_DIR)/modules/,e1000.ko i219probe.ko i219.ko iwlprobe.ko)
 OBJCOPY ?= objcopy
 
 modules: $(MODULE_OBJECTS)
@@ -35,6 +35,11 @@ $(BUILD_DIR)/modules/i219_entry.o: src/kernel/drivers/net/e1000/module.c src/ker
 
 $(BUILD_DIR)/modules/i219.ko: $(filter-out $(BUILD_DIR)/modules/e1000_entry.o,$(E1000_MODULE_OBJECTS)) $(BUILD_DIR)/modules/i219_entry.o
 	$(LD) -r $^ -o $@
+	$(OBJCOPY) --remove-section=.note.gnu.property $@
+
+$(BUILD_DIR)/modules/iwlprobe.ko: src/kernel/drivers/net/iwl/probe.c src/kernel/module/Makefile src/mk/common.mk
+	mkdir -p $(dir $@)
+	$(CC) $(MODULE_CFLAGS) -c $< -o $@
 	$(OBJCOPY) --remove-section=.note.gnu.property $@
 
 -include $(MODULE_OBJECTS:.ko=.d)

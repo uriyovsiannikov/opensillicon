@@ -1,0 +1,109 @@
+/* Host test: cc -Isrc/include src/kernel/drivers/net/iwl/{probe,test_probe}.c -o /tmp/test_iwl */
+#include <assert.h>
+#include <string.h>
+#include "kernel/driver_api.h"
+
+int module_init(void);
+
+static struct pci_device_info card = {
+	.vendor_id = 0x8086, .device_id = 0x7740, .header_type = 0x80,
+	.class_code = 2, .subclass = 0x80, .device = 20, .function = 3,
+	.command = 2
+};
+static uint32_t subsystem = 0x00748086;
+static uint32_t csr[40] = {[0x28 / 4] = 0x461, [0x9c / 4] = 0x10a100};
+static unsigned int claims, releases, unmaps;
+static bool duplicate, map_failed;
+static char log_text[512];
+
+uint32_t kernel_driver_api_version(void) { return KERNEL_DRIVER_API_VERSION; }
+void klog(const char *s)
+{
+	assert(strlen(log_text) + strlen(s) < sizeof(log_text));
+	strcat(log_text, s);
+}
+
+bool pci_enumerate(pci_device_callback callback, void *ctx)
+{
+	log_text[0] = 0;
+	return callback(&card, ctx) && (!duplicate || callback(&card, ctx));
+}
+
+bool pci_config_read(uint16_t segment, uint8_t bus, uint8_t device,
+    uint8_t function, uint16_t offset, unsigned int width, uint32_t *value)
+{
+	assert(!segment && !bus && device == 20 && function == 3);
+	assert(offset == 0x2c && width == 32);
+	*value = subsystem;
+	return true;
+}
+
+bool pci_device_claim(const struct pci_device_info *pci, struct pci_device_lease *d)
+{
+	assert(pci->device_id == card.device_id);
+	d->generation = ++claims;
+	return true;
+}
+
+bool pci_bar_probe_size(const struct pci_device_lease *d, unsigned int index,
+    struct pci_bar_resource *bar)
+{
+	assert(d->generation == claims && index == 0);
+	*bar = (struct pci_bar_resource){.type = PCI_BAR_MEMORY64,
+	    .base = 0x4019274000ULL, .aperture_size = 16384};
+	return true;
+}
+
+bool pci_mmio_map_readonly(const struct pci_device_lease *d,
+    const struct pci_bar_resource *bar, uint64_t offset, size_t length,
+    struct pci_mmio_lease *mapping)
+{
+	assert(d->generation == claims && bar->base == 0x4019274000ULL);
+	assert(offset == 0 && length == sizeof(csr));
+	mapping->generation = claims;
+	return !map_failed;
+}
+
+bool pci_mmio_lease_address(const struct pci_mmio_lease *mapping, volatile void **p)
+{
+	assert(mapping->generation == claims);
+	*p = csr;
+	return true;
+}
+
+bool pci_mmio_release(struct pci_mmio_lease *mapping)
+{
+	assert(mapping->generation == claims && releases < claims);
+	unmaps++;
+	return true;
+}
+
+bool pci_device_release(struct pci_device_lease *d)
+{
+	assert(d->generation == claims);
+	releases++;
+	return true;
+}
+
+int main(void)
+{
+	subsystem++;
+	assert(module_init() != 0);
+	subsystem--;
+	card.subclass = 0;
+	assert(module_init() != 0);
+	card.subclass = 0x80;
+	duplicate = true;
+	assert(module_init() != 0);
+	duplicate = false;
+	card.command = 0;
+	assert(module_init() != 0 && claims == 0);
+	card.command = 2;
+	map_failed = true;
+	assert(module_init() != 0 && releases == 1 && unmaps == 0);
+	map_failed = false;
+	assert(module_init() == 0 && releases == 2 && unmaps == 1);
+	assert(strstr(log_text, "HW_REV=0x00000461 HW_RF_ID=0x0010a100"));
+	csr[0x28 / 4] = UINT32_MAX;
+	assert(module_init() != 0 && releases == 3 && unmaps == 2);
+}

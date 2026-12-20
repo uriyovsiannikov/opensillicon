@@ -27,6 +27,7 @@
 #include "kernel/elf.h"
 #include "kernel/module.h"
 #include "kernel/e1000_profile.h"
+#include "kernel/iwl_profile.h"
 #include "kernel/driver_api.h"
 #include "kernel/process.h"
 #include "kernel/vfs.h"
@@ -256,6 +257,7 @@ mount_system_root(const struct limine_file *live_root)
 static uint64_t pci_device_count;
 static bool qemu_e1000_present;
 static bool i219_present;
+static bool iwl_present;
 
 #ifdef OPEN_SILLICON_ENABLE_QEMU_VIRTIO_RNG
 static bool virtio_rng_device_found;
@@ -268,6 +270,8 @@ record_pci_device(const struct pci_device_info *device, void *context)
 {
 	(void)context;
 	pci_device_count++;
+	if (iwl_ax201_matches(device))
+		iwl_present = true;
 	if (device->vendor_id == E1000_QEMU_VENDOR_ID &&
 	    (device->header_type & 0x7fU) == 0 && device->class_code == 2 &&
 	    device->subclass == 0 && device->programming_interface == 0) {
@@ -708,6 +712,11 @@ virtio_rng_probe_done:
 	initialize_filesystems(&info);
 	klog_status("VFS", true, NULL);
 	mount_system_root(info.live_root);
+	if (iwl_present) {
+		const char *path = "/boot/modules/iwlprobe.ko";
+		enum kernel_module_error result = kernel_module_load_path("iwlprobe", path);
+		klog_status("iwlprobe", result == KERNEL_MODULE_OK, path);
+	}
 	if (i219_present || qemu_e1000_present) {
 		const char *module = i219_present ? "i219" : "e1000";
 		const char *path = i219_present ? "/boot/modules/i219.ko" :
