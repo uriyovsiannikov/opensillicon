@@ -24,6 +24,21 @@ main(void)
 	}
 	for (size_t i = 0; i < sizeof(q.cpu->commands); i++)
 		assert(!((uint8_t *)q.cpu->commands)[i]);
+	uint8_t payload[] = {0x78, 0x56, 0x34, 0x12};
+	assert(!iwl_prepare_first_command(&q, 1, 3, 0, NULL, sizeof(payload)));
+	assert(!iwl_prepare_first_command(&q, 1, 3, 0, payload, 13));
+	assert(!q.cpu->commands[0].count);
+	assert(iwl_prepare_first_command(&q, 1, 3, 0, payload, sizeof(payload)));
+	assert(!iwl_prepare_first_command(&q, 1, 3, 0, NULL, 0));
+	assert(q.cpu->commands[0].count == 1 && q.cpu->commands[0].tb[0].length == 12);
+	assert(memory + q.cpu->commands[0].tb[0].address == q.cpu->first_command);
+	const uint8_t expected[] = {3, 1, 0, 0, 4, 0, 0, 0, 0x78, 0x56, 0x34, 0x12};
+	for (size_t i = 0; i < sizeof(expected); i++)
+		assert(q.cpu->first_command[i] == expected[i]);
+	uint64_t device_addr;
+	assert(dma_device_acquire(q.buffer, &device_addr));
+	assert(!iwl_prepare_first_command(&q, 1, 3, 0, payload, sizeof(payload)));
+	assert(dma_device_complete(q.buffer));
 	struct iwl_alive alive;
 	assert(iwl_find_alive(&q, 7, &alive) == IWL_ALIVE_PENDING);
 	q.cpu->rx_head = 2;

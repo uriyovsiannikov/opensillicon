@@ -3,6 +3,9 @@
 _Static_assert(sizeof(struct iwl_rx_desc) == 16, "RX transfer stride");
 _Static_assert(offsetof(struct iwl_rx_desc, address) == 8, "RX buffer address");
 _Static_assert(sizeof(struct iwl_rx_done) == 4, "BZ completion stride");
+_Static_assert(sizeof(struct iwl_cmd_tb) == 10, "TFH transfer buffer");
+_Static_assert(sizeof(struct iwl_cmd_desc) == 256, "TFH descriptor stride");
+_Static_assert(sizeof(struct iwl_cmd_header) == 8, "wide firmware command header");
 _Static_assert(offsetof(struct iwl_queue_memory, data) % 4096 == 0, "RX pages");
 
 bool
@@ -35,6 +38,35 @@ iwl_queues_release(struct iwl_queues *q)
 	if (!q || (q->buffer.generation && !dma_free(q->buffer)))
 		return false;
 	*q = (struct iwl_queues){0};
+	return true;
+}
+
+bool
+iwl_prepare_first_command(struct iwl_queues *q, uint8_t group, uint8_t opcode,
+    uint8_t version, const void *payload, size_t length)
+{
+	struct dma_buffer_info info;
+	struct iwl_cmd_header header = {
+		.opcode = opcode, .group = group, .sequence = IWL_CMD_QUEUE << 8,
+		.length = length, .version = version,
+	};
+	if (!q || !opcode || length > IWL_CMD_FIRST_TB - sizeof(header) ||
+	    (length && !payload) || !dma_buffer_query(q->buffer, &info) ||
+	    !q->cpu || info.cpu_virtual_address != q->cpu ||
+	    info.device_address != q->base || info.requested_size < sizeof(*q->cpu) ||
+	    q->cpu->commands[0].count)
+		return false;
+	const uint8_t *header_bytes = (const uint8_t *)&header;
+	const uint8_t *payload_bytes = payload;
+	for (size_t i = 0; i < sizeof(header); i++)
+		q->cpu->first_command[i] = header_bytes[i];
+	for (size_t i = 0; i < length; i++)
+		q->cpu->first_command[sizeof(header) + i] = payload_bytes[i];
+	q->cpu->commands[0].tb[0] = (struct iwl_cmd_tb){
+		.length = sizeof(header) + length,
+		.address = q->base + offsetof(struct iwl_queue_memory, first_command),
+	};
+	q->cpu->commands[0].count = 1;
 	return true;
 }
 
