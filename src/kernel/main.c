@@ -427,8 +427,7 @@ report_smp_bootstrap(void)
 		klog("smp: disabled\n");
 	} else if (stack_size_request.response == NULL) {
 		klog("smp: unavailable (stack size)\n");
-	} else if (tsc_frequency_request.response == NULL ||
-	    tsc_frequency_request.response->frequency == 0) {
+	} else if (timer_tsc_frequency() == 0) {
 		klog("smp: unavailable (no timer frequency)\n");
 	} else if (mp_request.response != NULL &&
 	    mp_request.response->cpu_count > SMP_MAX_CPUS) {
@@ -438,7 +437,7 @@ report_smp_bootstrap(void)
 		klog_u64(SMP_MAX_CPUS);
 		klog("; using bsp\n");
 	} else if (mp_request.response != NULL && smp_init(mp_request.response,
-	    tsc_frequency_request.response->frequency, timer_ap_initial_count())) {
+	    timer_tsc_frequency(), timer_ap_initial_count())) {
 		klog("smp: bsp ready; cpus ");
 		klog_u64(smp_discovered_count());
 		klog(" online ");
@@ -614,6 +613,7 @@ _start(void)
 	klog_status("scheduler timer", true, NULL);
 	if (date_request.response != NULL && date_request.response->timestamp >= 0)
 		timer_set_realtime_epoch((uint64_t)date_request.response->timestamp);
+	klog("smp: starting CPU discovery\n");
 	report_smp_bootstrap();
 	if (!kheap_init()) {
 		klog_status("heap", false, "kernel heap initialization failed");

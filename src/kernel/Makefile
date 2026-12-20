@@ -259,7 +259,7 @@ $(BUILD_DIR)/random.o: src/kernel/random/random.c src/include/kernel/random.h \
 	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
 
 $(BUILD_DIR)/lapic.o: src/kernel/arch/x86_64/controllers/lapic.c \
-		src/include/arch/x86_64/lapic.h src/include/kernel/vmm.h | $(BUILD_DIR)
+		src/include/arch/x86_64/lapic.h src/include/kernel/vmm.h src/include/kernel/log.h | $(BUILD_DIR)
 	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
 
 $(BUILD_DIR)/ioapic.o: src/kernel/arch/x86_64/controllers/ioapic.c \
@@ -450,7 +450,7 @@ $(BUILD_DIR)/acpi.o: src/kernel/arch/x86_64/firmware/acpi.c \
 
 $(BUILD_DIR)/timer.o: src/kernel/arch/x86_64/timer/timer.c \
 		src/include/arch/x86_64/lapic.h src/include/arch/x86_64/interrupts.h \
-		src/include/kernel/timer.h src/include/kernel/process.h | $(BUILD_DIR)
+		src/include/kernel/timer.h src/include/kernel/process.h src/include/kernel/log.h | $(BUILD_DIR)
 	$(CC) $(KERNEL_CFLAGS) -Iinclude -c $< -o $@
 
 $(BUILD_DIR)/scheduler.o: src/kernel/sched/scheduler.c \

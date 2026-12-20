@@ -10,6 +10,7 @@
 _Static_assert(1000000000ULL % TIMER_TICK_HZ == 0, "timer ticks must divide a second");
 
 bool timer_init(uint64_t tsc_frequency_hz);
+uint64_t timer_tsc_frequency(void);
 uint64_t timer_ticks(void);
 void timer_set_realtime_epoch(uint64_t seconds);
 bool timer_realtime_epoch(uint64_t *seconds);

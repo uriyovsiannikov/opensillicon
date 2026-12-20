@@ -2,6 +2,7 @@
 
 #include "arch/x86_64/lapic.h"
 #include "kernel/vmm.h"
+#include "kernel/log.h"
 
 #define IA32_APIC_BASE 0x1bU
 #define APIC_BASE_ENABLE (1ULL << 11)
@@ -29,7 +30,7 @@
 #define PIT_COMMAND 0x43U
 #define PIT_SPEAKER 0x61U
 #define PIT_FREQUENCY 1193182U
-#define PIT_POLL_LIMIT 10000000U
+#define PIT_POLL_LIMIT 1000000U
 #define LAPIC_IPI_POLL_LIMIT 10000000U
 
 static volatile uint32_t *lapic_registers;
@@ -222,8 +223,39 @@ lapic_send_nmi(uint32_t apic_id)
 	return lapic_send(apic_id, 4U << 8);
 }
 
+static uint64_t
+read_tsc(void)
+{
+	uint32_t lo, hi;
+	__asm__ volatile ("lfence; rdtsc" : "=a" (lo), "=d" (hi) : : "memory");
+	return ((uint64_t)hi << 32) | lo;
+}
+
+/* Measure one scheduler tick without depending on legacy PIT channel 2.
+ * Scale by the actual interval in case a VM was briefly descheduled. */
+static bool
+calibrate_tsc(uint64_t interval, uint32_t *initial_count)
+{
+	uint64_t start = read_tsc();
+	lapic_write(LAPIC_TIMER_INITIAL, UINT32_MAX);
+	for (uint32_t i = 0; i < 10000000U; i++) {
+		if (read_tsc() - start >= interval) {
+			uint32_t current = lapic_read(LAPIC_TIMER_CURRENT);
+			uint64_t elapsed = read_tsc() - start;
+			lapic_write(LAPIC_TIMER_INITIAL, 0);
+			if (!current || current == UINT32_MAX || elapsed < interval)
+				return false;
+			*initial_count = (UINT32_MAX - current) * interval / elapsed;
+			return *initial_count != 0;
+		}
+		__asm__ volatile ("pause");
+	}
+	lapic_write(LAPIC_TIMER_INITIAL, 0);
+	return false;
+}
+
 bool
-lapic_timer_calibrate(uint32_t frequency, uint32_t *initial_count)
+lapic_timer_calibrate(uint32_t frequency, uint64_t tsc_hz, uint32_t *initial_count)
 {
 	uint32_t pit_count;
 	uint32_t current;
@@ -240,12 +272,19 @@ lapic_timer_calibrate(uint32_t frequency, uint32_t *initial_count)
 		return false;
 	lapic_write(LAPIC_TIMER_DIVIDE, 0x3U);
 	lapic_write(LAPIC_LVT_TIMER, LAPIC_LVT_MASKED | 0x20U);
-	lapic_write(LAPIC_TIMER_INITIAL, UINT32_MAX);
+	uint64_t interval = tsc_hz / frequency;
+	if (interval && interval <= UINT32_MAX) {
+		klog("timer: calibrating LAPIC against TSC\n");
+		if (calibrate_tsc(interval, initial_count))
+			return true;
+	}
+	klog("timer: calibrating LAPIC against PIT\n");
 	speaker_state = inb(PIT_SPEAKER);
 	outb(PIT_SPEAKER, speaker_state & (uint8_t)~0x03U);
 	outb(PIT_COMMAND, 0xb0U);
 	outb(PIT_CHANNEL2, (uint8_t)pit_count);
 	outb(PIT_CHANNEL2, (uint8_t)(pit_count >> 8));
+	lapic_write(LAPIC_TIMER_INITIAL, UINT32_MAX);
 	outb(PIT_SPEAKER, (speaker_state & (uint8_t)~0x02U) | 0x01U);
 	for (i = 0; i < PIT_POLL_LIMIT; i++) {
 		if ((inb(PIT_SPEAKER) & 0x20U) == 0) {
