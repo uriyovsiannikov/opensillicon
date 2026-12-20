@@ -18,9 +18,32 @@ DT_NEEDED breadth first using /lib, /usr/lib and /usr/local/lib in order.
 Only bare file names are accepted. Environment variables cannot change this
 search. The build emits SysV and GNU hashes. The interpreter requires DT_HASH.
 Relocations are eager and support RELATIVE, GLOB_DAT, JUMP_SLOT, 64 and
-COPY. DSO segments are loaded into private anonymous memory, then protected
-according to PT_LOAD and GNU_RELRO. The library file is shared on disk.
-Physical pages are private to each process until file-backed mmap is available.
+COPY. The interpreter protects DSO segments according to PT_LOAD and
+GNU_RELRO after relocation.
+
+## Shared executable pages
+
+The ABI v32 interpreter requires a kernel with MAP_LIBRARY (135). Install
+the kernel before updating the interpreter. Existing programs keep their
+original PT_INTERP and libc SONAME. For each library, rtld passes an open
+descriptor, a mapping span and a sorted list of file-backed executable ranges.
+The kernel maps these pages RX directly, leaving anonymous space for the
+remaining segments. Writable data, GOT, BSS and relocation targets are
+private. This API is specific to the loader. It does not implement general
+file-backed mmap or demand paging.
+
+The kernel reads each range at explicit offsets and zeroes padding in edge
+pages. It compares all bytes before reusing a frame for the same inode and
+offset. This costs a file read per load but preserves old mappings across
+updates and handles inode reuse. A fork retains each shared frame. Asking
+for write access via mprotect first detaches a private copy. munmap, exec,
+exit and failed loads drop references. The last reference frees the frame.
+
+The 64-bit sysctls `vm.textpages` and `vm.textrefs` report unique cached
+frames and total references, including pending loads. At steady state the
+difference times `hw.pagesize` gives the physical bytes saved by sharing
+text, excluding bookkeeping. The counts are system-wide and expose no
+physical addresses.
 
 Musl initializes the executable's TLS and environment before invoking the
 registered constructors in dependency order. Destructors run in reverse.
@@ -30,6 +53,8 @@ IFUNC and packed RELR relocations are outside this ABI.
 
 * `make rtld-check` boots a disposable image and tests PIE, dynamic ET_EXEC,
   TLS, COPY, constructor order, a missing library, a missing interpreter
-  and a real static recovery shell.
+  and a real static recovery shell. It also checks the ELF-derived page
+  count across fork and a second exec, private data and code changes,
+  modified file contents, unmapping and final frame reclamation.
 * `make musl-check` runs the libc probe both statically and dynamically.
 * `make musl-system-check` drives the Live ISO through QEMU's console.
