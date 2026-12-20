@@ -57,6 +57,7 @@ kernel_driver_api_export(void)
 		{"timer_jiffies", (const void *)(uintptr_t)timer_jiffies},
 		{"timer_monotonic_ns", (const void *)(uintptr_t)timer_monotonic_ns},
 		{"kernel_driver_network_attach", (const void *)(uintptr_t)kernel_driver_network_attach},
+		{"kernel_driver_firmware", (const void *)(uintptr_t)kernel_driver_firmware},
 		{"kernel_driver_api_version", (const void *)(uintptr_t)kernel_driver_api_version},
 		{"klog_u64", (const void *)(uintptr_t)klog_u64},
 		{"dma_alloc", (const void *)(uintptr_t)dma_alloc},

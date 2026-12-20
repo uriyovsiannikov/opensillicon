@@ -4,7 +4,7 @@
 /* Public kernel interface for in-tree and loadable device drivers. Bump the
  * major version when an exported structure or function contract changes. */
 #define KERNEL_DRIVER_API_MAJOR 2U
-#define KERNEL_DRIVER_API_MINOR 24U
+#define KERNEL_DRIVER_API_MINOR 25U
 #define KERNEL_DRIVER_API_VERSION \
 	((KERNEL_DRIVER_API_MAJOR << 16) | KERNEL_DRIVER_API_MINOR)
 
@@ -17,6 +17,11 @@
 #include "kernel/netdev.h"
 
 uint32_t kernel_driver_api_version(void);
+/* Synchronous callback. The image is valid only during the call. */
+typedef bool (*driver_firmware_consumer)(const uint8_t *image, size_t size,
+    void *context);
+bool kernel_driver_firmware(const char *name, driver_firmware_consumer consume,
+    void *context);
 /* Kernel boot only; this function is not exported to modules. */
 bool kernel_driver_api_export(void);
 /* Publishes a running NIC to the boot network profile. Successful attachment

@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "kernel/driver_api.h"
 #include "kernel/heap.h"
 #include "kernel/fd.h"
 #include "kernel/module.h"
@@ -56,16 +57,13 @@ symbol_name_is(const uint8_t *strings, size_t size, uint32_t offset,
 	return offset + i < size && name[i] == '\0' && strings[offset + i] == 0;
 }
 
-enum kernel_module_error
-kernel_module_load_file(const char *name, struct fd_object *file)
+static enum kernel_module_error
+read_image(struct fd_object *file, uint8_t **data, size_t *size)
 {
 	struct fd_metadata stat;
-	void *image;
-	size_t offset = 0, name_length;
-	enum kernel_module_error result;
+	uint8_t *image;
+	size_t offset = 0;
 
-	if (!name_valid(name, &name_length) || file == NULL)
-		return KERNEL_MODULE_INVALID_ARGUMENT;
 	if (fd_object_stat(file, &stat) != 0) {
 		return KERNEL_MODULE_IO_ERROR;
 	}
@@ -85,10 +83,53 @@ kernel_module_load_file(const char *name, struct fd_object *file)
 			break;
 		offset += amount;
 	}
-	result = offset == stat.size ? kernel_module_load(name, image, offset) :
-	    KERNEL_MODULE_IO_ERROR;
+	if (offset != stat.size) {
+		(void)kheap_free(image);
+		return KERNEL_MODULE_IO_ERROR;
+	}
+	*data = image;
+	*size = offset;
+	return KERNEL_MODULE_OK;
+}
+
+enum kernel_module_error
+kernel_module_load_file(const char *name, struct fd_object *file)
+{
+	uint8_t *image;
+	size_t size, name_length;
+	if (!name_valid(name, &name_length) || file == NULL)
+		return KERNEL_MODULE_INVALID_ARGUMENT;
+	enum kernel_module_error result = read_image(file, &image, &size);
+	if (result != KERNEL_MODULE_OK)
+		return result;
+	result = kernel_module_load(name, image, size);
 	(void)kheap_free(image);
 	return result;
+}
+
+bool
+kernel_driver_firmware(const char *name, driver_firmware_consumer consume,
+    void *context)
+{
+	char path[sizeof("/boot/firmware/") + KERNEL_MODULE_NAME_MAX] =
+	    "/boot/firmware/";
+	struct fd_object *file;
+	uint8_t *image;
+	size_t size, length;
+
+	if (!consume || !name_valid(name, &length) || name[0] == '.')
+		return false;
+	for (size_t i = 0; i <= length; i++)
+		path[sizeof("/boot/firmware/") - 1 + i] = name[i];
+	if (vfs_open(path, OS_O_RDONLY, 0, &file) != 0)
+		return false;
+	enum kernel_module_error result = read_image(file, &image, &size);
+	fd_object_put(file);
+	if (result != KERNEL_MODULE_OK)
+		return false;
+	bool ok = consume(image, size, context);
+	(void)kheap_free(image);
+	return ok;
 }
 
 enum kernel_module_error
